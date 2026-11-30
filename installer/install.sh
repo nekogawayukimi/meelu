@@ -429,6 +429,12 @@ case "${ID}:${VERSION_ID}" in
   *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04." ;;
 esac
 
+# Ubuntu 22.04 ne fournit pas Mailman 3 : installation sans listes de diffusion.
+if [[ "${ID}:${VERSION_ID}" == ubuntu:22.04 && $LISTS -eq 1 ]]; then
+  warn "Ubuntu 22.04 ne fournit pas le paquet mailman3 : Meelu s'installe sans listes de diffusion (disponibles sur Debian 12/13 et Ubuntu 24.04)."
+  LISTS=0
+fi
+
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in amd64) NODE_ARCH=x64 ;; arm64) NODE_ARCH=arm64 ;; *) die "Architecture non prise en charge : $ARCH" ;; esac
 

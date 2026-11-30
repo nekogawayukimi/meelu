@@ -8,7 +8,7 @@ Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont ho
 
 ## Installation
 
-Sur un Debian 12, Debian 13, Ubuntu 22.04 ou Ubuntu 24.04 tout juste installé, en root :
+Sur un Debian 12, Debian 13, Ubuntu 22.04 ou Ubuntu 24.04 tout juste installé, en root (Ubuntu 22.04 ne fournit pas Mailman 3 : les listes de diffusion n'y sont pas disponibles) :
 
 ```sh
 curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
