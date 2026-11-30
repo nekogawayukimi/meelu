@@ -18,7 +18,7 @@ sha256sum -c install.sh.sha256 && bash install.sh --mode prod --hostname mail.ex
 
 Le script télécharge l'archive de la dernière version publiée (ou `--version vX.Y.Z`) et vérifie sa somme SHA-256. Les mises à jour se font ensuite avec `sudo meelu update` (voir plus bas). Depuis le dépôt, pour le développement : `installer/install.sh --from-source /chemin/du/depot …`.
 
-Le script installe les paquets, crée les comptes système, embarque son propre Node.js 22 (vérifié par somme de contrôle), génère la configuration, active le pare-feu, puis affiche un **lien de configuration à usage unique** pour créer le compte administrateur.
+Le script installe les paquets, crée les comptes système, choisit Node.js (voir ci-dessous), génère la configuration, active le pare-feu, puis affiche un **lien de configuration à usage unique** pour créer le compte administrateur.
 
 | Option | Rôle |
 | --- | --- |
@@ -33,6 +33,7 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
 | `--replace` | Applique sans question toutes les actions de remplacement proposées (alias : `--adopt`) |
 | `--version vX.Y.Z` | Version publiée à installer (défaut : la dernière) |
+| `--node auto\|system\|bundled` | Node.js utilisé : `auto` prend celui du système s'il convient, sinon la copie embarquée ; `system` l'exige ; `bundled` prend toujours la copie embarquée |
 | `--from-source DIR` | Compile et installe depuis un dépôt local |
 | `--no-lists` | N'installe pas Mailman 3 (pas de listes de diffusion) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
@@ -45,7 +46,7 @@ sudo meelu update             # met à jour vers la dernière version, après co
 sudo meelu update --rollback  # revient à la version précédente
 ```
 
-`meelu update` télécharge l'archive de la nouvelle version et vérifie sa somme SHA-256, puis confie la suite au script de cette nouvelle version, qui sait ce dont elle a besoin (version de Node.js embarquée, fichiers systemd). Il arrête l'interface, sauvegarde la base dans `/var/backups/meelu/avant-maj-<ancienne>-vers-<nouvelle>-<date>.db`, remplace le code (l'ancien est gardé dans `/opt/meelu/previous`), redémarre les services, vérifie que l'interface répond et réinstalle la configuration (`meelu apply`). Si une étape échoue, l'ancienne version et la base d'avant la mise à jour sont remises en place automatiquement. Le courrier continue d'être reçu et distribué pendant l'opération : seule l'interface s'interrompt quelques secondes.
+`meelu update` télécharge l'archive de la nouvelle version et vérifie sa somme SHA-256, puis confie la suite au script de cette nouvelle version, qui sait ce dont elle a besoin (Node.js du système ou copie embarquée, fichiers systemd). Il arrête l'interface, sauvegarde la base dans `/var/backups/meelu/avant-maj-<ancienne>-vers-<nouvelle>-<date>.db`, remplace le code (l'ancien est gardé dans `/opt/meelu/previous`), redémarre les services, vérifie que l'interface répond et réinstalle la configuration (`meelu apply`). Si une étape échoue, l'ancienne version et la base d'avant la mise à jour sont remises en place automatiquement. Le courrier continue d'être reçu et distribué pendant l'opération : seule l'interface s'interrompt quelques secondes.
 
 | Option | Rôle |
 | --- | --- |
@@ -57,6 +58,12 @@ sudo meelu update --rollback  # revient à la version précédente
 | `-y`, `--yes` | Pas de confirmation (tâches planifiées) |
 
 `meelu version` affiche la version installée.
+
+### Node.js
+
+Si Node.js est déjà installé sur la machine, Meelu l'utilise au lieu d'embarquer sa propre copie, à trois conditions : version 22 ou plus, installé hors des dossiers personnels (un Node.js installé par nvm dans `/root` ou `/home` est invisible des services confinés) et capable de charger les modules natifs de Meelu (SQLite et argon2). Pour une autre version majeure que celle de la publication (Node.js 24 par exemple), le module SQLite est adapté avec npm à partir du binaire précompilé publié par better-sqlite3. Si rien de cela ne fonctionne, Meelu télécharge sa copie officielle de Node.js 22, vérifiée par somme de contrôle. Le Node.js du système n'est jamais modifié.
+
+Le choix est visible dans `/opt/meelu/NODE_SOURCE` (`system` ou `bundled`), et `/opt/meelu/bin/node` pointe vers le Node.js retenu. `meelu update` refait la vérification à chaque version. Si vous changez de version majeure de Node.js sur la machine, lancez `sudo meelu update --force` pour réadapter les modules (ou revenir à la copie embarquée).
 
 ### Serveur déjà utilisé
 
@@ -81,7 +88,7 @@ Pour chaque point, l'installeur indique l'action qu'il propose. En interactif, i
 | Ports ouverts que le pare-feu Meelu bloquerait | pare-feu laissé tel quel (à vous d'ouvrir les ports mail) |
 
 Un programme qui tient un port mail hors de systemd et de Docker doit être arrêté à la main. Un point bloquant refusé arrête l'installation, sauf avec `--force`. Aucune boîte ni donnée de messagerie n'est supprimée.
-- **INFO** : pare-feu ufw/firewalld conservé, Node.js système laissé intact, Redis partagé, port 80 occupé (validation des certificats par DNS), messages déjà présents non importés.
+- **INFO** : pare-feu ufw/firewalld conservé, Node.js du système utilisé s'il convient (jamais modifié), Redis partagé, port 80 occupé (validation des certificats par DNS), messages déjà présents non importés.
 
 Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configuration du pare-feu, de fail2ban, d'Exim et d'OpenDKIM sont archivés dans `/var/backups/meelu/avant-meelu-<date>.tar.gz`. Chaque fichier remplacé pour la première fois est aussi conservé à côté, avec le suffixe `.meelu-orig`.
 

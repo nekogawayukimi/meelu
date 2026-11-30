@@ -26,6 +26,7 @@ PROXY=auto
 UI_DOMAIN=""
 PREFIX=/opt/meelu
 NODE_VERSION=22.23.0
+NODE_MODE=auto
 
 log()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[!]\033[0m %s\n' "$*" >&2; }
@@ -58,6 +59,43 @@ INFO=()
 RUN_FIXES=()
 
 # add_block|add_adopt "message" ["action proposée" "commande interne"]
+# Node.js du système, s'il peut faire tourner Meelu : version 22 ou plus, installé hors des
+# dossiers personnels (masqués aux services confinés, comme avec nvm). Résultat dans SYS_NODE,
+# ou la raison du refus dans NODE_WHY.
+system_node() {
+  local p v
+  SYS_NODE=""; NODE_WHY=""
+  p="$(command -v node 2>/dev/null)" || { NODE_WHY="absent"; return 1; }
+  p="$(readlink -f "$p")"
+  [[ "$p" == "${PREFIX:-/opt/meelu}"/* ]] && { NODE_WHY="absent"; return 1; }
+  case "$p" in
+    /home/*|/root/*|/tmp/*|/var/tmp/*|/run/*)
+      NODE_WHY="installé dans $p, dossier invisible des services confinés (nvm ?)"; return 1 ;;
+  esac
+  v="$("$p" -p 'process.versions.node' 2>/dev/null)" || { NODE_WHY="$p ne démarre pas"; return 1; }
+  (( ${v%%.*} >= 22 )) || { NODE_WHY="version $v trop ancienne (22 minimum)"; return 1; }
+  SYS_NODE="$p"
+}
+# Les modules natifs de Meelu (SQLite, argon2) se chargent-ils avec ce Node.js ?
+node_compatible() {
+  "$1" -e 'const d = process.argv[1] + "/node_modules/";
+    new (require(d + "better-sqlite3"))(":memory:").close(); require(d + "@node-rs/argon2");' "$2" >/dev/null 2>&1
+}
+# Adapte le module SQLite à une autre version majeure de Node.js (binaire précompilé publié par
+# better-sqlite3, récupéré par npm), dans une copie remise en place seulement si elle se charge.
+adapt_modules() {
+  local node="$1" dir="$2" npm tmp
+  npm="$(dirname "$node")/npm"
+  [[ -x "$npm" ]] || npm="$(command -v npm)" || return 1
+  tmp="$(mktemp -d "$dir.adapt-XXXXXX")"
+  cp -a "$dir/." "$tmp/"
+  if (cd "$tmp" && PATH="$(dirname "$node"):$PATH" "$npm" rebuild better-sqlite3 --no-audit --no-fund >/dev/null 2>&1) \
+    && node_compatible "$node" "$tmp"; then
+    rm -rf "${dir:?}"; mv "$tmp" "$dir"; return 0
+  fi
+  rm -rf "${tmp:?}"; return 1
+}
+
 add_block() { BLOCK+=("$1"); BLOCK_FIXD+=("${2:-}"); BLOCK_FIXC+=("${3:-}"); }
 add_adopt() { ADOPT+=("$1"); ADOPT_FIXD+=("${2:-}"); ADOPT_FIXC+=("${3:-}"); }
 
@@ -188,7 +226,15 @@ detect_system() {
 
   # Bon à savoir.
   sys_file /etc/meelu/meelu.json && INFO+=("Meelu est déjà installé : mise à jour, les données sont conservées.")
-  command -v node >/dev/null && ! [[ "$(command -v node)" == "${PREFIX:-/opt/meelu}"/* ]] && INFO+=("Node.js $(node -v 2>/dev/null) est installé sur le système : il n'est pas modifié, Meelu utilise sa propre copie.")
+  if system_node; then
+    if [[ "${NODE_MODE:-auto}" == bundled ]]; then
+      INFO+=("Node.js $("$SYS_NODE" -v) est installé sur le système : il n'est pas modifié, Meelu utilise sa propre copie (--node bundled).")
+    else
+      INFO+=("Node.js $("$SYS_NODE" -v) du système sera utilisé par Meelu ($SYS_NODE), s'il charge ses modules ; sinon Meelu embarque Node.js ${NODE_VERSION:-22}.")
+    fi
+  elif [[ "$NODE_WHY" != absent ]]; then
+    INFO+=("Node.js du système non utilisé : $NODE_WHY. Meelu embarque sa propre copie, le Node.js du système n'est pas modifié.")
+  fi
   unit_active redis-server && INFO+=("Redis tourne déjà : Rspamd l'utilisera aussi.")
   [[ -n "$(ls -A "${MEELU_ROOT:-}/var/vmail" 2>/dev/null)" ]] && INFO+=("/var/vmail contient déjà des messages : ils ne sont pas importés.")
   (( $(mem_mb) > 0 && $(mem_mb) < 1500 )) && INFO+=("Mémoire faible ($(mem_mb) Mo) : ClamAV restera désactivé.")
@@ -324,6 +370,8 @@ Usage : install.sh [options]
   --adopt                 Ancien nom de --replace
   --force                 Continuer malgré des conflits bloquants non résolus (déconseillé)
   --version vX.Y.Z        Version publiée à installer (défaut : la dernière)
+  --node MODE             auto (défaut : Node.js du système s'il convient, sinon copie embarquée),
+                          system (exiger celui du système) ou bundled (toujours la copie embarquée)
   --from-source DIR       Installer depuis un dépôt Meelu local (développement)
   --no-lists              Ne pas installer Mailman 3 (pas de listes de diffusion)
   -y, --yes               Ne pas demander de confirmation
@@ -344,6 +392,7 @@ while [[ $# -gt 0 ]]; do
     --web-port) WEB_PORT="$2"; shift 2 ;;
     --ui-domain) UI_DOMAIN="$2"; shift 2 ;;
     --proxy) PROXY="$2"; shift 2 ;;
+    --node) NODE_MODE="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
     --no-lists) LISTS=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
@@ -364,6 +413,7 @@ done
 [[ -z "$LAN" || "$LAN" =~ ^[0-9a-fA-F:./,]+$ ]] || die "--lan : liste de réseaux CIDR séparés par des virgules."
 [[ -z "$WEB_PORT" || "$WEB_PORT" =~ ^[0-9]{1,5}$ ]] || die "--web-port invalide."
 [[ "$PROXY" =~ ^(auto|nginx|none)$ ]] || die "--proxy doit valoir auto, nginx ou none."
+[[ "$NODE_MODE" =~ ^(auto|system|bundled)$ ]] || die "--node doit valoir auto, system ou bundled."
 [[ -z "$UI_DOMAIN" || "$UI_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "--ui-domain : nom de domaine invalide."
 # Un domaine d'interface demande nginx ; nginx déjà installé est réutilisé.
 if [[ -n "$UI_DOMAIN" && "$PROXY" == auto ]]; then PROXY=nginx; fi
@@ -434,22 +484,44 @@ install -d -m 0770 -o vmail -g vmail /var/vmail
 install -d -m 0750 -o _rspamd -g _rspamd /var/lib/rspamd/dkim
 install -d -m 0755 /etc/postfix/meelu /etc/nftables.d /etc/rspamd/local.d
 
-# ------------------------------------------------------------------ Node.js embarqué
+# ------------------------------------------------------------------ Node.js
+# Celui du système s'il convient (voir system_node), sinon une copie officielle embarquée.
 NODE_DIR="${PREFIX:?}/node"
-if [[ ! -x "$NODE_DIR/bin/node" || "$("$NODE_DIR/bin/node" -v)" != "v$NODE_VERSION" ]]; then
-  log "Node.js $NODE_VERSION (embarqué, indépendant de la distribution)"
-  tmp="$(mktemp -d)"
-  base="https://nodejs.org/dist/v$NODE_VERSION"
-  file="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
-  curl -fsSL "$base/$file" -o "$tmp/$file"
-  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-  (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --quiet) || die "Somme de contrôle Node.js invalide."
-  rm -rf "${NODE_DIR:?}"
-  install -d "$NODE_DIR"
-  tar -xJf "$tmp/$file" -C "$NODE_DIR" --strip-components=1
-  rm -rf "${tmp:?}"
+install_bundled_node() {
+  if [[ ! -x "$NODE_DIR/bin/node" || "$("$NODE_DIR/bin/node" -v)" != "v$NODE_VERSION" ]]; then
+    log "Node.js $NODE_VERSION (embarqué, indépendant de la distribution)"
+    local tmp base file
+    tmp="$(mktemp -d)"
+    base="https://nodejs.org/dist/v$NODE_VERSION"
+    file="node-v$NODE_VERSION-linux-$NODE_ARCH.tar.xz"
+    curl -fsSL "$base/$file" -o "$tmp/$file"
+    curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
+    (cd "$tmp" && grep " $file\$" SHASUMS256.txt | sha256sum -c --quiet) || die "Somme de contrôle Node.js invalide."
+    rm -rf "${NODE_DIR:?}"
+    install -d "$NODE_DIR"
+    tar -xJf "$tmp/$file" -C "$NODE_DIR" --strip-components=1
+    rm -rf "${tmp:?}"
+  fi
+  NODE_BIN="$NODE_DIR/bin/node"
+  NODE_SOURCE=bundled
+}
+NODE_BIN=""
+NODE_SOURCE=""
+if [[ "$NODE_MODE" != bundled ]] && system_node; then
+  if ! runuser -u meelu -- "$SYS_NODE" -v >/dev/null 2>&1; then
+    NODE_WHY="$SYS_NODE n'est pas exécutable par le compte meelu"
+  elif [[ -n "$FROM_SOURCE" ]] && ! command -v npm >/dev/null; then
+    NODE_WHY="npm est absent (nécessaire pour --from-source)"
+  else
+    NODE_BIN="$SYS_NODE"; NODE_SOURCE=system
+    log "Node.js du système : $("$NODE_BIN" -v) ($NODE_BIN)"
+  fi
 fi
-export PATH="$NODE_DIR/bin:$PATH"
+if [[ -z "$NODE_BIN" ]]; then
+  [[ "$NODE_MODE" == system ]] && die "--node system : Node.js du système inutilisable (${NODE_WHY:-absent})."
+  install_bundled_node
+fi
+export PATH="$(dirname "$NODE_BIN"):$PATH"
 
 # ------------------------------------------------------------------ Meelu
 if [[ -n "$FROM_SOURCE" ]]; then
@@ -490,6 +562,21 @@ else
   rm -rf "${tmp:?}"
 fi
 
+# Le Node.js du système doit charger les modules natifs compilés pour la version publiée.
+if [[ "$NODE_SOURCE" == system ]] && ! node_compatible "$NODE_BIN" "$PREFIX/server"; then
+  log "Adaptation des modules de Meelu à Node.js $("$NODE_BIN" -v)"
+  adapt_modules "$NODE_BIN" "$PREFIX/server" || NODE_SOURCE=system-ko
+fi
+if [[ "$NODE_SOURCE" == system-ko ]]; then
+  [[ "$NODE_MODE" == system ]] && die "--node system : Node.js $("$NODE_BIN" -v) ne charge pas les modules de Meelu (compilés pour Node.js ${NODE_VERSION%%.*})."
+  warn "Node.js $("$NODE_BIN" -v) du système ne charge pas les modules de Meelu (compilés pour Node.js ${NODE_VERSION%%.*}) : copie embarquée utilisée."
+  install_bundled_node
+fi
+# /opt/meelu/bin/node : le Node.js retenu, utilisé par les services et la commande meelu.
+install -d -m 0755 "$PREFIX/bin"
+ln -sfn "$NODE_BIN" "$PREFIX/bin/node"
+echo "$NODE_SOURCE" > "$PREFIX/NODE_SOURCE"
+
 # Commande « meelu » (administration, et « meelu update » pour les mises à jour).
 install -m 0755 "$PREFIX/packaging/bin/meelu" /usr/local/bin/meelu
 
@@ -520,7 +607,7 @@ JSON
 fi
 # Derrière nginx : réglages du proxy, y compris sur une installation existante.
 if [[ "$PROXY" == nginx ]]; then
-  "$NODE_DIR/bin/node" -e '
+  "$NODE_BIN" -e '
     const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
     Object.assign(c, { proxy: "nginx", listenHost: "127.0.0.1", listenPort: 8443 });
     if (process.argv[1] === "prod") c.acmeHttpPort = 8080;
@@ -531,7 +618,7 @@ fi
 if [[ "$MODE" == prod && "$PROXY" != nginx ]]; then
   owner80="$(port_owner 80)"
   if [[ -z "$owner80" || "$owner80" == node ]]; then
-    "$NODE_DIR/bin/node" -e '
+    "$NODE_BIN" -e '
       const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
       if (!c.acmeHttpPort) { c.acmeHttpPort = 80; fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n"); }'
   fi
@@ -572,7 +659,7 @@ with open(path, "w") as f:
 PY
   chown root:list /etc/mailman3/mailman.cfg
   chmod 0640 /etc/mailman3/mailman.cfg
-  MM_PASS="$MM_PASS" "$NODE_DIR/bin/node" -e '
+  MM_PASS="$MM_PASS" "$NODE_BIN" -e '
     const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
     c.mailman = { url: "http://127.0.0.1:8001/3.1", user: "meelu", password: process.env.MM_PASS };
     fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");'

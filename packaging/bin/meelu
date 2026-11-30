@@ -6,4 +6,4 @@ case "${1:-}" in
   version|--version) cat "$PREFIX/VERSION"; exit 0 ;;
 esac
 [ "$(id -u)" = 0 ] || { echo "meelu : à lancer en root (sudo meelu …)." >&2; exit 1; }
-exec runuser -u meelu -- env MEELU_CONFIG=/etc/meelu/meelu.json NODE_ENV=production "$PREFIX/node/bin/node" "$PREFIX/server/dist/cli.js" "$@"
+exec runuser -u meelu -- env MEELU_CONFIG=/etc/meelu/meelu.json NODE_ENV=production "$PREFIX/bin/node" "$PREFIX/server/dist/cli.js" "$@"
