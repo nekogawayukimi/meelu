@@ -509,7 +509,7 @@ install -d -m 0750 -o meelu -g meelu-mail /var/lib/meelu
 install -d -m 0700 -o meelu -g meelu /var/lib/meelu/staging
 install -d -m 0770 -o vmail -g vmail /var/vmail
 install -d -m 0750 -o _rspamd -g _rspamd /var/lib/rspamd/dkim
-install -d -m 0755 /etc/postfix/meelu /etc/nftables.d /etc/rspamd/local.d
+install -d -m 0755 /etc/postfix/meelu /etc/nftables.d /etc/rspamd/local.d "${PREFIX:?}"
 
 # ------------------------------------------------------------------ Node.js
 # Celui du système s'il convient (voir system_node), sinon une copie officielle embarquée.
