@@ -35,11 +35,19 @@ export const TLS_DIR = '/etc/meelu/tls';
 export const TLS_OWNER = { owner: 'root', group: 'meelu-mail', mode: 0o640 };
 
 /** Fixed command lines. A reload only happens after the matching check succeeds. */
+/**
+ * reload-or-restart also starts a stopped service (Postfix is not running right after its
+ * package is installed without configuration). `nginx -t` writes its pid file in /run, which
+ * the agent's sandbox keeps read-only: the test runs in a transient unit, outside the sandbox.
+ */
 export const SERVICES = {
-  postfix: { check: ['postfix', 'check'], reload: ['systemctl', 'reload', 'postfix'] },
-  dovecot: { check: ['doveconf', '-n'], reload: ['systemctl', 'reload', 'dovecot'] },
-  rspamd: { check: ['rspamadm', 'configtest'], reload: ['systemctl', 'reload', 'rspamd'] },
-  nginx: { check: ['nginx', '-t'], reload: ['systemctl', 'reload', 'nginx'] },
+  postfix: { check: ['postfix', 'check'], reload: ['systemctl', 'reload-or-restart', 'postfix'] },
+  dovecot: { check: ['doveconf', '-n'], reload: ['systemctl', 'reload-or-restart', 'dovecot'] },
+  rspamd: { check: ['rspamadm', 'configtest'], reload: ['systemctl', 'reload-or-restart', 'rspamd'] },
+  nginx: {
+    check: ['systemd-run', '--quiet', '--wait', '--collect', '--pipe', '--', 'nginx', '-t'],
+    reload: ['systemctl', 'reload-or-restart', 'nginx'],
+  },
   nftables: { check: ['nft', '-c', '-f', '/etc/nftables.d/meelu.nft'], reload: ['nft', '-f', '/etc/nftables.d/meelu.nft'] },
 } as const;
 

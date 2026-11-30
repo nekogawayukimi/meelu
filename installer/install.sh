@@ -429,6 +429,12 @@ case "${ID}:${VERSION_ID}" in
   *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04." ;;
 esac
 
+# Ubuntu 22.04 ne fournit pas Mailman 3 : installation sans listes de diffusion.
+if [[ "${ID}:${VERSION_ID}" == ubuntu:22.04 && $LISTS -eq 1 ]]; then
+  warn "Ubuntu 22.04 ne fournit pas le paquet mailman3 : Meelu s'installe sans listes de diffusion (disponibles sur Debian 12/13 et Ubuntu 24.04)."
+  LISTS=0
+fi
+
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in amd64) NODE_ARCH=x64 ;; arm64) NODE_ARCH=arm64 ;; *) die "Architecture non prise en charge : $ARCH" ;; esac
 
@@ -475,7 +481,11 @@ log "Paquets système"
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
 echo "postfix postfix/mailname string $HOSTNAME_FQDN" | debconf-set-selections
-apt-get update -qq
+# Un dépôt tiers qui change seulement son libellé ou son origine (PPA marqué « deprecated »…)
+# ferait échouer apt-get update : ces métadonnées sont acceptées, pas un changement de version
+# ou de distribution, qui reste à valider par l'administrateur.
+apt-get update -qq -o Acquire::AllowReleaseInfoChange::Label=true -o Acquire::AllowReleaseInfoChange::Origin=true \
+  || die "apt-get update a échoué (voir ci-dessus) : corrigez ou désactivez le dépôt en cause dans /etc/apt/sources.list.d, puis relancez."
 apt-get install -y -qq --no-install-recommends \
   postfix postfix-sqlite \
   dovecot-core dovecot-imapd dovecot-lmtpd dovecot-sqlite dovecot-sieve \
@@ -499,7 +509,7 @@ install -d -m 0750 -o meelu -g meelu-mail /var/lib/meelu
 install -d -m 0700 -o meelu -g meelu /var/lib/meelu/staging
 install -d -m 0770 -o vmail -g vmail /var/vmail
 install -d -m 0750 -o _rspamd -g _rspamd /var/lib/rspamd/dkim
-install -d -m 0755 /etc/postfix/meelu /etc/nftables.d /etc/rspamd/local.d
+install -d -m 0755 /etc/postfix/meelu /etc/nftables.d /etc/rspamd/local.d "${PREFIX:?}"
 
 # ------------------------------------------------------------------ Node.js
 # Celui du système s'il convient (voir system_node), sinon une copie officielle embarquée.
