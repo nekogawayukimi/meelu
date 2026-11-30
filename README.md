@@ -8,7 +8,7 @@ Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont ho
 
 ## Installation
 
-Sur un Debian 12, Debian 13 ou Ubuntu 24.04 tout juste installé, en root :
+Sur un Debian 12, Debian 13, Ubuntu 22.04 ou Ubuntu 24.04 tout juste installé, en root :
 
 ```sh
 curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
@@ -94,7 +94,7 @@ Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configu
 
 ### Publier une version
 
-Pousser une étiquette `vX.Y.Z`, ou créer la version depuis GitHub (« Draft a new release », nouvelle étiquette `vX.Y.Z` sur `main`, « Publish release »), lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Debian 12 (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
+Pousser une étiquette `vX.Y.Z`, ou créer la version depuis GitHub (« Draft a new release », nouvelle étiquette `vX.Y.Z` sur `main`, « Publish release »), lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Ubuntu 22.04, la glibc la plus ancienne des cibles (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
 
 ## Architecture
 
@@ -190,7 +190,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | --- | --- | --- |
 | 1. Fondations | Base, API REST, admin (Argon2id, TOTP), domaines, boîtes, alias, clés API, DKIM double clé, DNS + Cloudflare, agent root, configuration Postfix / Dovecot 2.3 / Rspamd / nftables, interface React, installeur | Fait |
 | 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
-| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12, Debian 13 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
+| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12, Debian 13, Ubuntu 22.04 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
 | 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
 | 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | Fait |
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
