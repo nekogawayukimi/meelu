@@ -1,7 +1,7 @@
 name: Publication
 # Publier une version : pousser une étiquette vX.Y.Z, ou créer la version sur GitHub
 # (« Draft a new release », étiquette vX.Y.Z sur main, « Publish release »). La CI y ajoute
-# les archives amd64 et arm64 construites sous Debian 12 (glibc la plus ancienne des cibles),
+# les archives amd64 et arm64 construites sous Ubuntu 22.04 (glibc 2.35, la plus ancienne des cibles),
 # leurs sommes SHA-256 et le script d'installation.
 on:
   push:
@@ -20,10 +20,11 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    container: debian:12
+    container: ubuntu:22.04
     steps:
       - name: Outils
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils git openssl python3 make g++ >/dev/null
       - uses: actions/checkout@v4

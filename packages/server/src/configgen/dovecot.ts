@@ -2,7 +2,7 @@ import { HEADER, safe } from './util.js';
 import type { GenInput } from './index.js';
 import { TLS_DIR } from './postfix.js';
 
-/** Dovecot 2.3 (Debian 12, Ubuntu 24.04) or 2.4 (Debian 13), whose format changed. */
+/** Dovecot 2.3 (Debian 12, Ubuntu 22.04 and 24.04) or 2.4 (Debian 13), whose format changed. */
 export function dovecotConf(i: GenInput): string {
   return i.dovecotVersion === '2.4' ? dovecot24(i) : dovecot23(i);
 }

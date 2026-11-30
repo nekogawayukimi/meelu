@@ -421,8 +421,8 @@ if [[ -n "$UI_DOMAIN" && "$PROXY" == auto ]]; then PROXY=nginx; fi
 
 . /etc/os-release
 case "${ID}:${VERSION_ID}" in
-  debian:12|debian:13|ubuntu:24.04) ;;
-  *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Debian 13, Ubuntu 24.04." ;;
+  debian:12|debian:13|ubuntu:22.04|ubuntu:24.04) ;;
+  *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Debian 13, Ubuntu 22.04, Ubuntu 24.04." ;;
 esac
 
 ARCH="$(dpkg --print-architecture)"

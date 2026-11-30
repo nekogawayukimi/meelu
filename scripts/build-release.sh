@@ -2,7 +2,7 @@
 # Construit l'archive publiée d'une version de Meelu pour l'architecture de la machine :
 #   dist/meelu-linux-<amd64|arm64>.tar.gz
 # Les modules natifs (better-sqlite3, argon2) sont compilés ici : construire sur la plus
-# ancienne cible (Debian 12, glibc 2.36) avec Node.js 22, comme le fait la CI de publication.
+# ancienne cible (Ubuntu 22.04, glibc 2.35) avec Node.js 22, comme le fait la CI de publication.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
