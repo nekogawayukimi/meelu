@@ -41,6 +41,10 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
     dkim: keys.map((k) => ({ domain: k.domain, selector: k.selector })),
   });
 
+  // When the administrator manages the firewall (ufw, firewalld…), Meelu leaves it alone.
+  const manageFirewall = getSetting(db, 'firewall') !== 'none';
+  if (!manageFirewall) delete files['nftables/meelu.nft'];
+
   for (const [name, content] of Object.entries(files)) {
     const target = join(cfg.stagingDir, name);
     mkdirSync(dirname(target), { recursive: true, mode: 0o750 });
@@ -64,7 +68,8 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
     });
   }
   if (await run('Installation des fichiers', { action: 'install-config', names: Object.keys(files) })) {
-    for (const service of ['nftables', 'rspamd', 'dovecot', 'postfix'] as const) await run(`Rechargement ${service}`, { action: 'reload', service });
+    const services = (['nftables', 'rspamd', 'dovecot', 'postfix'] as const).filter((s) => manageFirewall || s !== 'nftables');
+    for (const service of services) await run(`Rechargement ${service}`, { action: 'reload', service });
   }
   return { ok: steps.every((s) => s.ok), steps };
 }

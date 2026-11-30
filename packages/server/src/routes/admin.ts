@@ -58,6 +58,7 @@ export function adminRoutes(ctx: Ctx): Router {
     sshPort: Number(getSetting(db, 'ssh_port') ?? 22),
     dmarcPolicy: getSetting(db, 'dmarc_policy') ?? 'quarantine',
     relayHost: getSetting(db, 'relay_host') ?? null,
+    firewall: getSetting(db, 'firewall') === 'none' ? 'none' : 'nftables',
   });
 
   r.get('/settings', requireAdmin(false), (_req, res) => {
@@ -75,6 +76,7 @@ export function adminRoutes(ctx: Ctx): Router {
           lanNetworks: z.array(Cidr).max(100).optional(),
           sshPort: z.number().int().min(1).max(65535).optional(),
           dmarcPolicy: z.enum(['none', 'quarantine', 'reject']).optional(),
+          firewall: z.enum(['nftables', 'none']).optional(),
           relayHost: z.string().regex(/^\[[A-Za-z0-9.-]+\]:\d{1,5}$/, 'Format attendu : [hôte]:port').nullable().optional(),
           /** Required when switching mode, to avoid accidental switches. */
           confirmHostname: z.string().optional(),
@@ -96,13 +98,14 @@ export function adminRoutes(ctx: Ctx): Router {
       if (b.lanNetworks) setSetting(db, 'lan_networks', JSON.stringify(b.lanNetworks));
       if (b.sshPort) setSetting(db, 'ssh_port', String(b.sshPort));
       if (b.dmarcPolicy) setSetting(db, 'dmarc_policy', b.dmarcPolicy);
+      if (b.firewall) setSetting(db, 'firewall', b.firewall);
       if (b.relayHost !== undefined) {
         if (b.relayHost) setSetting(db, 'relay_host', b.relayHost);
         else db.prepare("DELETE FROM settings WHERE key = 'relay_host'").run();
       }
       const after = readSettings();
       audit(db, actorOf(req), 'settings.updated', Object.keys(b).filter((k) => k !== 'confirmHostname').join(','));
-      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost'].some((k) => k in b);
+      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'firewall'].some((k) => k in b);
       const applied = needsApply ? await applyMailConfig(db, ctx.cfg, ctx.box, ctx.agent) : undefined;
       res.json({ settings: after, applied });
     }),

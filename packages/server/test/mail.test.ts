@@ -68,3 +68,16 @@ describe('domaines, boîtes et alias', () => {
     expect(r.body.settings.adminIps.length).toBe(1); // l'IP courante est gardée
   });
 });
+
+describe('pare-feu géré par l’administrateur', () => {
+  it('ne touche pas à nftables quand firewall = none', async () => {
+    const { app, agent } = await setup();
+    const { a, csrf } = await login(app);
+    await a.patch('/api/v1/settings').set('x-csrf-token', csrf).send({ firewall: 'none' }).expect(200);
+    agent.calls.length = 0;
+    await a.post('/api/v1/system/apply').set('x-csrf-token', csrf).expect(200);
+    const install = agent.calls.find((c) => c.action === 'install-config');
+    expect(install && 'names' in install && install.names).not.toContain('nftables/meelu.nft');
+    expect(agent.calls.some((c) => c.action === 'reload' && c.service === 'nftables')).toBe(false);
+  });
+});
