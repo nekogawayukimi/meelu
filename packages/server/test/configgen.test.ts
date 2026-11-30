@@ -13,6 +13,8 @@ describe('génération de configuration', () => {
     expect(f['dovecot/meelu-sql.conf.ext']).toContain("'{ARGON2ID}' || password_hash");
     expect(f['rspamd/dkim_signing.conf']).toContain('selector = "m2026ra"');
     expect(f['nftables/meelu.nft']).toContain('tcp dport { 25, 80, 443, 465, 587, 993 } accept');
+    // Interface moved to 8443 because 443 belongs to another web server.
+    expect(generateAll({ ...base, mode: 'prod', webPort: 8443 })['nftables/meelu.nft']).toContain('tcp dport { 25, 80, 443, 465, 587, 993, 8443 } accept');
   });
 
   it('limite les ports mail au réseau local en mode local', () => {
@@ -33,5 +35,30 @@ describe('accord avec meelu-agent', () => {
     const { TARGETS } = await import('../../agent/src/targets.js');
     const names = Object.keys(generateAll({ ...base, mode: 'prod' }));
     expect(names.filter((n) => !(n in TARGETS))).toEqual([]);
+  });
+});
+
+describe('Dovecot 2.4 et relais authentifié', () => {
+  it('génère la syntaxe Dovecot 2.4 (Debian 13)', () => {
+    const f = generateAll({ ...base, mode: 'prod', dovecotVersion: '2.4' });
+    const conf = f['dovecot/99-meelu.conf']!;
+    expect(conf).toContain('ssl_server_cert_file = /etc/meelu/tls/mail.example.org/fullchain.pem');
+    expect(conf).toContain('auth_allow_cleartext = no');
+    expect(conf).toContain('sqlite_readonly = yes');
+    expect(conf).not.toMatch(/mail_location|disable_plaintext_auth|ssl_cert = </);
+    expect(f['dovecot/meelu-sql.conf.ext']).toContain("'%{protocol}' = 'smtp'");
+    expect(f['dovecot/meelu-sql.conf.ext']).toContain('quota_storage_size');
+    // 2.3 is unchanged by default.
+    expect(generateAll({ ...base, mode: 'prod' })['dovecot/99-meelu.conf']).toContain('mail_location = maildir:');
+  });
+
+  it('relais avec identifiants : SASL, TLS obligatoire, mot de passe hors de main.cf', () => {
+    const f = generateAll({ ...base, mode: 'local', relayHost: '[smtp.relais.fr]:465', relayAuth: { user: 'meelu@relais.fr', password: 'p@ss word' } });
+    expect(f['postfix/main.cf']).toContain('smtp_sasl_password_maps = texthash:/etc/postfix/meelu/relay-password');
+    expect(f['postfix/main.cf']).toContain('smtp_tls_security_level = encrypt');
+    expect(f['postfix/main.cf']).toContain('smtp_tls_wrappermode = yes');
+    expect(f['postfix/main.cf']).not.toContain('p@ss word');
+    expect(f['postfix/relay-password']).toContain('[smtp.relais.fr]:465 meelu@relais.fr:p@ss word');
+    expect(generateAll({ ...base, mode: 'local' })['postfix/relay-password']).not.toMatch(/:/);
   });
 });

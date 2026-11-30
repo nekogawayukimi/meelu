@@ -134,4 +134,45 @@ export const migrations: string[] = [
     WHERE a.source NOT LIKE '@%' AND instr(a.destinations, ',') = 0
       AND a.destinations IN (SELECT address FROM mail_mailboxes);
   `,
+  /* 2: certificats (Let's Encrypt) */ `
+  CREATE TABLE certificates (
+    id          INTEGER PRIMARY KEY,
+    names       TEXT NOT NULL,          -- JSON array, host name first
+    issuer      TEXT NOT NULL,
+    source      TEXT NOT NULL CHECK (source IN ('acme', 'acme-staging')),
+    methods     TEXT NOT NULL,          -- JSON object name -> http-01 | dns-01
+    not_before  INTEGER NOT NULL,
+    not_after   INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    fullchain   TEXT NOT NULL,
+    private_key TEXT NOT NULL,          -- PEM sealed with SecretBox
+    created_at  INTEGER NOT NULL
+  );
+
+  -- HTTP-01 answers, read by the port 80 listener (also from another process, e.g. the CLI).
+  CREATE TABLE acme_challenges (
+    token             TEXT PRIMARY KEY,
+    key_authorization TEXT NOT NULL,
+    expires_at        INTEGER NOT NULL
+  );
+  `,
+  /* 3: listes de diffusion (Mailman 3 Core) */ `
+  CREATE TABLE lists (
+    id          INTEGER PRIMARY KEY,
+    domain_id   INTEGER NOT NULL REFERENCES domains(id),
+    local_part  TEXT NOT NULL,
+    address     TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('discussion', 'announce')),
+    created_at  INTEGER NOT NULL
+  );
+
+  -- Every address Mailman answers for a list, routed by Postfix to Mailman's LMTP server
+  -- (transport_maps) and accepted as a valid recipient (virtual_mailbox_maps).
+  CREATE VIEW mail_list_addresses AS
+    WITH suffix(s) AS (VALUES (''), ('-bounces'), ('-confirm'), ('-join'), ('-leave'), ('-owner'), ('-request'), ('-subscribe'), ('-unsubscribe'))
+    SELECT l.local_part || suffix.s || '@' || d.name AS address, l.address AS list
+    FROM lists l JOIN domains d ON d.id = l.domain_id, suffix
+    WHERE d.active = 1;
+  `,
 ];

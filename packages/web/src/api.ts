@@ -4,6 +4,8 @@ export const setCsrf = (t: string | undefined) => {
   csrf = t;
 };
 
+export const getCsrf = () => csrf;
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -97,6 +99,8 @@ export interface Settings {
   sshPort: number;
   dmarcPolicy: string;
   relayHost: string | null;
+  relayUser: string | null;
+  relayPasswordSet: boolean;
 }
 
 export const fmtDate = (t: number | null) => (t ? new Date(t * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '—');

@@ -15,6 +15,12 @@ import { authRoutes, setupRoutes } from './routes/auth.js';
 import { mailRoutes } from './routes/mail.js';
 import { dnsRoutes, mtaStsPolicy } from './routes/dns.js';
 import { adminRoutes } from './routes/admin.js';
+import { certRoutes } from './routes/certs.js';
+import { listRoutes } from './routes/lists.js';
+import { systemRoutes } from './routes/system.js';
+import type { DnsblLookup } from './services/monitoring.js';
+import type { AcmeFactory } from './services/certs.js';
+import { now } from './db/index.js';
 import { HttpError } from './errors.js';
 
 export interface Ctx {
@@ -26,6 +32,41 @@ export interface Ctx {
   fetchImpl?: typeof fetch;
   loginRateLimit?: number;
   apiRateLimit?: number;
+  /** ACME client factory (Let's Encrypt by default; tests use a fake CA). */
+  acme?: AcmeFactory;
+  /** Called after a new certificate is installed, so the HTTPS listener can switch to it. */
+  onTlsChange?: (fullchain: string, key: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  /** DNS blocklist resolver (system resolver by default). */
+  dnsbl?: DnsblLookup;
+}
+
+/** HTTP-01 answer for Let's Encrypt, stored in the database by the certificate service. */
+function acmeChallenge(ctx: Ctx): express.RequestHandler {
+  return (req, res) => {
+    const token = String(req.params.token);
+    const row = /^[A-Za-z0-9_-]{16,128}$/.test(token)
+      ? (ctx.db.prepare('SELECT key_authorization FROM acme_challenges WHERE token = ? AND expires_at > ?').get(token, now()) as { key_authorization: string } | undefined)
+      : undefined;
+    if (!row) return res.status(404).type('text/plain').send('not found');
+    res.type('text/plain').send(row.key_authorization);
+  };
+}
+
+/**
+ * Plain HTTP listener (port 80 in production): answers ACME challenges and redirects
+ * everything else to the HTTPS interface. Nothing else is ever served in clear.
+ */
+export function createHttpApp(ctx: Ctx, httpsPort: number) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.get('/.well-known/acme-challenge/:token', acmeChallenge(ctx));
+  app.use((req, res) => {
+    const port = httpsPort === 443 ? '' : `:${httpsPort}`;
+    const path = req.originalUrl.startsWith('/') ? req.originalUrl : '/';
+    res.redirect(301, `https://${ctx.cfg.hostname}${port}${path}`);
+  });
+  return app;
 }
 
 export function createApp(input: Omit<Ctx, 'lookup'> & { lookup?: Lookup }) {
@@ -48,6 +89,7 @@ export function createApp(input: Omit<Ctx, 'lookup'> & { lookup?: Lookup }) {
   app.get('/.well-known/mta-sts.txt', (_req, res) => {
     res.type('text/plain').send(mtaStsPolicy(ctx));
   });
+  app.get('/.well-known/acme-challenge/:token', acmeChallenge(ctx));
   app.get('/healthz', (_req, res) => {
     res.json({ ok: true });
   });
@@ -64,8 +106,11 @@ export function createApp(input: Omit<Ctx, 'lookup'> & { lookup?: Lookup }) {
   api.use(authenticate(ctx.db, ctx.cfg.mode));
   api.use('/auth', authRoutes(ctx));
   api.use(mailRoutes(ctx));
+  api.use(listRoutes(ctx));
   api.use(dnsRoutes(ctx));
   api.use(adminRoutes(ctx));
+  api.use(certRoutes(ctx));
+  api.use(systemRoutes(ctx));
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Route inconnue')));
   api.use(errorHandler);
   app.use('/api/v1', api);

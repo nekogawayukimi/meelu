@@ -4,16 +4,19 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étape 1 (fondations).** L'administration des domaines, boîtes, alias, clés API, DKIM et DNS via Cloudflare fonctionne. L'installeur n'a pas encore été validé sur une vraie machine. Les certificats Let's Encrypt, les listes de diffusion (Mailman 3) et Debian 13 arrivent aux étapes suivantes (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1 et 3 à 7.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
-Sur un Debian 12 ou Ubuntu 24.04 tout juste installé, en root :
+Sur un Debian 12, Debian 13 ou Ubuntu 24.04 tout juste installé, en root :
 
 ```sh
-git clone https://github.com/nekogawayukimi/meelu.git /root/meelu
-/root/meelu/installer/install.sh --from-source /root/meelu --mode local --hostname mail.lan --lan 192.168.1.0/24
+curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
+curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh.sha256
+sha256sum -c install.sh.sha256 && bash install.sh --mode prod --hostname mail.exemple.fr
 ```
+
+Le script télécharge l'archive de la dernière version publiée (ou `--version vX.Y.Z`) et vérifie sa somme SHA-256. Relancer le script met Meelu à jour en gardant les données. Depuis le dépôt, pour le développement : `installer/install.sh --from-source /chemin/du/depot …`.
 
 Le script installe les paquets, crée les comptes système, embarque son propre Node.js 22 (vérifié par somme de contrôle), génère la configuration, active le pare-feu, puis affiche un **lien de configuration à usage unique** pour créer le compte administrateur.
 
@@ -26,20 +29,41 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--web-port` | Port de l'interface (défaut 443 en production, 8443 en local) |
 | `--firewall auto\|nftables\|none` | `none` si vous gérez vous-même le pare-feu (`auto` choisit `none` quand ufw ou firewalld est actif) |
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
-| `--adopt` | Accepte que Meelu reprenne les services mail déjà configurés |
+| `--replace` | Applique sans question toutes les actions de remplacement proposées (alias : `--adopt`) |
+| `--version vX.Y.Z` | Version publiée à installer (défaut : la dernière) |
+| `--from-source DIR` | Compile et installe depuis un dépôt local |
+| `--no-lists` | N'installe pas Mailman 3 (pas de listes de diffusion) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
 
 ### Serveur déjà utilisé
 
 Meelu peut s'installer sur une machine qui n'est pas neuve. Avant toute modification, l'installeur analyse le système (`--check` pour ne faire que ça) et classe ce qu'il trouve :
 
-- **BLOQUANT** : incompatible, l'installation s'arrête. Autre suite mail (Mail-in-a-Box, iRedMail, mailcow), autre serveur SMTP ou IMAP (Sendmail, OpenSMTPD, Courier, Cyrus), port 25/465/587/993 ou port de l'interface déjà pris par un autre programme (`--web-port` règle ce dernier cas).
-- **REPRIS** : Meelu prend la main, après accord (`--adopt` ou confirmation tapée). Exim (désinstallé), Postfix ou Dovecot déjà configurés (configuration remplacée, comptes existants non importés), OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey (arrêtés, Rspamd les remplace), ports ouverts qui seraient bloqués par le pare-feu de Meelu.
+- **BLOQUANT** : empêche Meelu de fonctionner tel quel. Autre suite mail (Mail-in-a-Box, iRedMail, mailcow), autre serveur SMTP ou IMAP (Sendmail, OpenSMTPD, Courier, Cyrus), port 25/465/587/993 ou port de l'interface déjà pris par un autre programme.
+- **REPRIS** : Meelu peut prendre la main. Exim, Postfix ou Dovecot déjà configurés, OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey, ports ouverts qui seraient bloqués par le pare-feu de Meelu.
+
+Pour chaque point, l'installeur indique l'action qu'il propose. En interactif, il demande : **tout remplacer**, **choisir un par un** ou **annuler**. En non interactif, `--replace` accepte toutes les actions ; sans lui, l'installation s'arrête.
+
+| Trouvé | Action proposée |
+| --- | --- |
+| Mail-in-a-Box | arrêt et désactivation de ses services, désactivation de sa configuration (données conservées) |
+| iRedMail | arrêt et désactivation d'iredapd, Amavis et SOGo (données conservées) |
+| mailcow | `docker compose down` (volumes conservés) |
+| Sendmail, OpenSMTPD, Courier, Cyrus, Exim | désinstallation du paquet |
+| Postfix, Dovecot, Rspamd déjà configurés | configuration écrasée ; domaines et comptes existants non importés |
+| OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey | arrêt et désactivation (Rspamd les remplace) |
+| Port mail pris par un service systemd ou un conteneur | arrêt et désactivation du service, ou arrêt du conteneur sans redémarrage automatique |
+| Port 443 pris (nginx, Apache…) | interface Meelu placée sur le port 8443, le serveur web reste en place |
+| Ports ouverts que le pare-feu Meelu bloquerait | pare-feu laissé tel quel (à vous d'ouvrir les ports mail) |
+
+Un programme qui tient un port mail hors de systemd et de Docker doit être arrêté à la main. Un point bloquant refusé arrête l'installation, sauf avec `--force`. Aucune boîte ni donnée de messagerie n'est supprimée.
 - **INFO** : pare-feu ufw/firewalld conservé, Node.js système laissé intact, Redis partagé, port 80 occupé (validation des certificats par DNS), messages déjà présents non importés.
 
 Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configuration du pare-feu, de fail2ban, d'Exim et d'OpenDKIM sont archivés dans `/var/backups/meelu/avant-meelu-<date>.tar.gz`. Chaque fichier remplacé pour la première fois est aussi conservé à côté, avec le suffixe `.meelu-orig`.
 
-Quand des versions seront publiées, la commande deviendra `curl -fsSL https://get.meelu.dev | sudo bash -s -- --mode prod --hostname mail.exemple.fr`.
+### Publier une version
+
+Pousser une étiquette `vX.Y.Z` lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Debian 12 (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
 
 ## Architecture
 
@@ -59,6 +83,27 @@ packaging/  unités systemd durcies
 - **meelu-agent** (root) installe uniquement les fichiers d'une liste fixe, écrit les clés DKIM et recharge les services après un `postfix check` / `doveconf -n` / `rspamadm configtest` / `nft -c` réussi.
 
 Le schéma interactif et les maquettes sont dans les artefacts du projet.
+
+## Listes de diffusion
+
+Mailman 3 Core tourne sans interface web propre (ni Postorius ni HyperKitty) : Meelu est son seul client, par l'API REST locale (127.0.0.1:8001, mot de passe aléatoire). Meelu garde la liste des listes dans sa base ; Postfix en déduit les adresses à remettre à Mailman en LMTP (la liste et ses adresses `-request`, `-owner`, `-bounces`, `-confirm`…). Mailman renvoie les messages par 127.0.0.1:25, où Rspamd les signe en DKIM.
+
+- **Types** : discussion (les abonnés écrivent, les autres sont modérés) ou annonce (tout est modéré sauf les expéditeurs autorisés).
+- **Inscription** : confirmation par e-mail par défaut ; validation par un modérateur possible. Les applications tierces abonnent par l'API avec double opt-in (`confirm: true`).
+- **DMARC** : le `From` des expéditeurs dont le domaine a une politique stricte est réécrit au nom de la liste, pour que les messages ne soient pas rejetés.
+- **Pas d'archives web**, conformément au périmètre de Meelu.
+
+## Certificats
+
+Un seul certificat couvre le nom du serveur et `mta-sts.<domaine>` pour chaque domaine actif. L'installeur pose d'abord un certificat signé par une CA interne ; en production, Meelu le remplace par un certificat Let's Encrypt une minute après son démarrage, puis le renouvelle 30 jours avant l'expiration (vérification deux fois par jour).
+
+- **Validation** : DNS-01 quand la zone du nom est dans le compte Cloudflare connecté (enregistrement `_acme-challenge` créé puis supprimé), sinon HTTP-01 sur le port 80, que Meelu sert lui-même (validations et redirection vers HTTPS, rien d'autre). Un `mta-sts.<domaine>` sans son CNAME est simplement laissé hors du certificat jusqu'à sa publication.
+- **Mode local** : seule la validation DNS par Cloudflare est possible ; sans elle, la CA interne est conservée.
+- **Installation** : la clé est générée par Meelu, transmise une fois à meelu-agent qui vérifie qu'elle correspond au certificat et au nom avant de l'installer (`/etc/meelu/tls/<hôte>/`, l'ancienne paire gardée en `.previous`), puis Postfix et Dovecot sont rechargés et l'interface bascule sans redémarrage.
+- **Échecs** : nouvel essai après 1 h, 2 h, 4 h… jusqu'à 24 h, pour rester loin des limites de Let's Encrypt. Le serveur de test de Let's Encrypt peut être choisi dans la page Certificats.
+- **MTA-STS** passe en `enforce` dès qu'un certificat Let's Encrypt couvre le serveur en production ; l'identifiant de politique change et l'enregistrement `_mta-sts` est mis à jour dans Cloudflare s'il y existe déjà.
+
+En ligne de commande : `meelu cert` affiche l'état, `meelu cert renew` force une demande.
 
 ## Sécurité
 
@@ -105,12 +150,14 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | Étape | Contenu | État |
 | --- | --- | --- |
 | 1. Fondations | Base, API REST, admin (Argon2id, TOTP), domaines, boîtes, alias, clés API, DKIM double clé, DNS + Cloudflare, agent root, configuration Postfix / Dovecot 2.3 / Rspamd / nftables, interface React, installeur | Fait |
-| 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--adopt`, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
-| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
-| 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | À faire |
-| 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | À faire |
-| 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié, filtres Sieve, quotas affichés | À faire |
-| 6. Supervision | Tableau de bord réel (trafic, spam, file d'attente), rapports DMARC et TLS-RPT, listes noires, alertes, journaux mail et bannissements fail2ban dans l'interface, WebAuthn, sauvegardes chiffrées et restauration | À faire |
-| 7. Distribution | Paquets `.deb` signés, dépôt APT, script `get.meelu.dev`, mises à jour, documentation OpenAPI | À faire |
+| 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
+| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12, Debian 13 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
+| 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
+| 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | Fait |
+| 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
+| 6. Supervision | Tableau de bord (file d'attente, compteurs Rspamd, listes noires, expiration du certificat), gestion de la file, bannissements fail2ban, sauvegarde chiffrée et `meelu restore` | Fait |
+| 6 bis. Supervision avancée | Rapports DMARC et TLS-RPT, alertes par e-mail, journaux mail dans l'interface, WebAuthn | À faire |
+| 7. Distribution | Archives publiées par la CI (amd64, arm64), téléchargement vérifié par l'installeur, `--version`, mise à jour en relançant le script | Fait |
+| 7 bis. Paquets signés | Paquets `.deb` et dépôt APT signés (clé de signature à fournir), documentation OpenAPI | À faire |
 
 L'API destinée aux applications tierces est décrite pour un assistant dans [docs/meelu-api-pour-claude.md](docs/meelu-api-pour-claude.md).

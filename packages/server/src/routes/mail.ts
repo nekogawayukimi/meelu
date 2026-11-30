@@ -83,6 +83,18 @@ export function mailRoutes(ctx: Ctx): Router {
     res.json(mail.listMailboxes(db, domain));
   });
 
+  // Espace utilisé par boîte (Mio), lu par meelu-agent auprès de Dovecot.
+  r.get(
+    '/mailboxes/usage',
+    requireScope('mailboxes:read'),
+    wrap(async (_req, res) => {
+      const r = await ctx.agent.call({ action: 'quota-usage' });
+      if (!r.ok) return res.status(502).json({ error: 'agent', message: r.error });
+      const usage = ((r.data as { usage?: Record<string, number> })?.usage ?? {}) as Record<string, number>;
+      res.json(Object.fromEntries(Object.entries(usage).map(([k, v]) => [k, Math.round((v / 1024) * 10) / 10])));
+    }),
+  );
+
   r.post(
     '/mailboxes',
     requireScope('mailboxes:write'),

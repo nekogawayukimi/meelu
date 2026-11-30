@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",
+    "acme-client": "^5.4.0",
     "better-sqlite3": "^13.2.0",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",

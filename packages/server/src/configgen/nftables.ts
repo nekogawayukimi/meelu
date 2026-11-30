@@ -11,9 +11,11 @@ export function nftables(i: GenInput): string {
   const lan = i.lanNetworks.map((n) => safe(n, 'réseau'));
   const v4 = lan.filter((n) => !n.includes(':'));
   const v6 = lan.filter((n) => n.includes(':'));
+  const pub = [25, 80, 443, 465, 587, 993];
+  if (i.webPort && Number.isInteger(i.webPort) && i.webPort > 0 && i.webPort < 65536 && !pub.includes(i.webPort)) pub.push(i.webPort);
   const mail =
     i.mode === 'prod'
-      ? '    tcp dport { 25, 80, 443, 465, 587, 993 } accept'
+      ? `    tcp dport { ${pub.join(', ')} } accept`
       : [
           v4.length ? `    ip saddr { ${v4.join(', ')} } tcp dport { 25, 465, 587, 993 } accept` : '',
           v6.length ? `    ip6 saddr { ${v6.join(', ')} } tcp dport { 25, 465, 587, 993 } accept` : '',

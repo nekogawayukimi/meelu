@@ -9,7 +9,7 @@ import { listDkimKeys } from '../services/dkim.js';
 import { expectedRecords, type DnsPolicy } from '../dns/records.js';
 import { checkRecords } from '../dns/check.js';
 import { Cloudflare, CloudflareError, planChanges, applyChanges } from '../dns/cloudflare.js';
-import { getSetting, getMode } from '../settings.js';
+import { getSetting } from '../settings.js';
 import { now } from '../db/index.js';
 import { badRequest, HttpError } from '../errors.js';
 
@@ -128,7 +128,8 @@ export function dnsRoutes(ctx: Ctx): Router {
   return r;
 }
 
+/** "enforce" only once a trusted certificate is installed in production (see services/certs.ts). */
 export function mtaStsPolicy(ctx: Ctx): string {
-  const mode = getMode(ctx.db, ctx.cfg.mode) === 'prod' ? 'enforce' : 'testing';
+  const mode = getSetting(ctx.db, 'mta_sts_mode') === 'enforce' ? 'enforce' : 'testing';
   return `version: STSv1\nmode: ${mode}\nmx: ${ctx.cfg.hostname}\nmax_age: 604800\n`;
 }

@@ -19,3 +19,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: bash -n installer/install.sh
+      - name: Archive de publication (les dépendances de production suffisent)
+        run: |
+          scripts/build-release.sh ci
+          d=$(mktemp -d) && tar -xzf dist/meelu-linux-amd64.tar.gz -C "$d"
+          node -e "import('$d/meelu/agent/dist/protocol.js').then(() => import('$d/meelu/server/dist/services/backup.js')).then(() => console.log('ok'))"

@@ -28,7 +28,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
-ReadWritePaths=/etc/postfix /etc/dovecot /etc/rspamd/local.d /etc/nftables.d /var/lib/rspamd /run/meelu
+ReadWritePaths=/var/spool/postfix /etc/meelu/tls /etc/postfix /etc/dovecot /etc/rspamd/local.d /etc/nftables.d /var/lib/rspamd /run/meelu
 ReadOnlyPaths=/var/lib/meelu/staging
 
 [Install]
