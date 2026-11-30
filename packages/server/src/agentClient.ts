@@ -5,6 +5,7 @@ export type AgentRequest =
   | { action: 'status' }
   | { action: 'install-config'; names: string[] }
   | { action: 'write-dkim-key'; domain: string; selector: string; pem: string }
+  | { action: 'install-cert'; host: string; fullchain: string; key: string }
   | { action: 'remove-dkim-key'; domain: string; selector: string }
   | { action: 'reload'; service: 'postfix' | 'dovecot' | 'rspamd' | 'nftables' };
 

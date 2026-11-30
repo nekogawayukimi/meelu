@@ -16,6 +16,8 @@ export interface GenInput {
   /** Networks allowed to reach SMTP/IMAP in local mode. */
   lanNetworks: string[];
   sshPort: number;
+  /** Port of the Meelu web interface, opened in production when it is not 443. */
+  webPort?: number;
   /** Optional outbound relay, "[host]:port". */
   relayHost?: string | undefined;
   dkim: DkimFile[];

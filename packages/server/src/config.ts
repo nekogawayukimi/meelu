@@ -25,6 +25,8 @@ const ConfigSchema = z.object({
   /** TLS certificate and key for the HTTPS listener (UI, API, MTA-STS). Plain HTTP when absent (development). */
   tlsCertPath: z.string().optional(),
   tlsKeyPath: z.string().optional(),
+  /** Plain HTTP port answering Let's Encrypt HTTP-01 challenges and redirecting to HTTPS (80 in production). */
+  acmeHttpPort: z.coerce.number().int().min(1).max(65535).optional(),
   /** Set when served behind TLS (cookies get the Secure flag). */
   secureCookies: z.boolean().default(true),
   /** Trust X-Forwarded-For from these proxies (Express "trust proxy" value). */

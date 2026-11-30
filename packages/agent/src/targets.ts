@@ -27,6 +27,10 @@ export const TARGETS: Record<string, Target> = {
 export const DKIM_DIR = '/var/lib/rspamd/dkim';
 export const DKIM_OWNER = { owner: '_rspamd', group: '_rspamd', mode: 0o600 };
 
+/** Server certificate used by Postfix, Dovecot and the Meelu web interface. */
+export const TLS_DIR = '/etc/meelu/tls';
+export const TLS_OWNER = { owner: 'root', group: 'meelu-mail', mode: 0o640 };
+
 /** Fixed command lines. A reload only happens after the matching check succeeds. */
 export const SERVICES = {
   postfix: { check: ['postfix', 'check'], reload: ['systemctl', 'reload', 'postfix'] },

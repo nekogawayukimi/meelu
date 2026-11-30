@@ -34,6 +34,7 @@ export class CloudflareError extends Error {
 type Fetch = typeof fetch;
 const API = 'https://api.cloudflare.com/client/v4';
 export const MANAGED_COMMENT = 'meelu';
+export const ACME_COMMENT = 'meelu-acme';
 
 export class Cloudflare {
   constructor(
@@ -95,6 +96,17 @@ export class Cloudflare {
 
   updateRecord(zoneId: string, id: string, r: RecordBody): Promise<CfRecord> {
     return this.call('PUT', `/zones/${zoneId}/dns_records/${id}`, r);
+  }
+
+  /**
+   * Only ever used for the temporary _acme-challenge TXT records Meelu itself created
+   * a moment before (by id). Mail records are never deleted.
+   */
+  async deleteAcmeChallenge(zoneId: string, record: CfRecord): Promise<void> {
+    if (record.type !== 'TXT' || !record.name.startsWith('_acme-challenge.') || record.comment !== ACME_COMMENT) {
+      throw new CloudflareError('Suppression refusée : ce n’est pas un enregistrement de validation créé par Meelu', 0);
+    }
+    await this.call('DELETE', `/zones/${zoneId}/dns_records/${record.id}`);
   }
 }
 

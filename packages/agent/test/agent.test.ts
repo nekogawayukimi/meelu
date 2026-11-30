@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, symlinkSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { handle, type Env } from '../src/actions.js';
 import { Request } from '../src/protocol.js';
@@ -73,5 +74,37 @@ describe('reprise d’un système existant', () => {
     await handle(e, { action: 'install-config', names: ['postfix/main.cf'] });
     expect(readFileSync(join(root, '/etc/postfix/main.cf.meelu-orig'), 'utf8')).toBe('relayhost = [old]:25\n');
     expect(readFileSync(join(root, '/etc/postfix/main.cf'), 'utf8')).toContain('myhostname = b');
+  });
+});
+
+describe('certificat', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'meelu-cert-'));
+  const selfSigned = (cn: string, days = 30) => {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', String(days),
+      '-subj', `/CN=${cn}`, '-addext', `subjectAltName=DNS:${cn}`, '-keyout', join(dir, `${cn}.key`), '-out', join(dir, `${cn}.pem`)], { stdio: 'ignore' });
+    return { cert: readFileSync(join(dir, `${cn}.pem`), 'utf8'), key: readFileSync(join(dir, `${cn}.key`), 'utf8') };
+  };
+
+  it('installe un certificat qui correspond à sa clé et au nom', async () => {
+    const { e, root } = env();
+    const a = selfSigned('mail.example.org');
+    const req = Request.parse({ action: 'install-cert', host: 'mail.example.org', fullchain: a.cert, key: a.key });
+    expect(await handle(e, req)).toMatchObject({ ok: true });
+    const p = join(root, '/etc/meelu/tls/mail.example.org/privkey.pem');
+    expect(readFileSync(p, 'utf8')).toBe(a.key);
+    expect(statSync(p).mode & 0o777).toBe(0o640);
+    expect(existsSync(`${p}.meelu-orig`)).toBe(false);
+  });
+
+  it('refuse une clé qui ne va pas avec le certificat, ou un autre nom', async () => {
+    const { e } = env();
+    const a = selfSigned('mail.example.org');
+    const b = selfSigned('autre.example.org');
+    expect(await handle(e, Request.parse({ action: 'install-cert', host: 'mail.example.org', fullchain: a.cert, key: b.key }))).toMatchObject({ ok: false });
+    expect(await handle(e, Request.parse({ action: 'install-cert', host: 'mail.example.org', fullchain: b.cert, key: b.key }))).toMatchObject({ ok: false });
+  });
+
+  it('refuse autre chose que des certificats PEM', () => {
+    expect(Request.safeParse({ action: 'install-cert', host: 'mail.example.org', fullchain: 'x', key: 'y' }).success).toBe(false);
   });
 });

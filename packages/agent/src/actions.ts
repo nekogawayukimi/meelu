@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { promises as fs, constants } from 'node:fs';
+import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { Request, Response } from './protocol.js';
-import { TARGETS, SERVICES, STATUS_UNITS, DKIM_DIR, DKIM_OWNER } from './targets.js';
+import { TARGETS, SERVICES, STATUS_UNITS, DKIM_DIR, DKIM_OWNER, TLS_DIR, TLS_OWNER } from './targets.js';
 
 const pexec = promisify(execFile);
 
@@ -38,12 +39,18 @@ export async function systemIds(owner: string, group: string) {
 }
 
 /** Writes a file atomically (temp file + rename) with the given mode and ownership. */
-async function atomicWrite(env: Env, path: string, content: Buffer | string, t: { owner: string; group: string; mode: number }) {
+async function atomicWrite(
+  env: Env,
+  path: string,
+  content: Buffer | string,
+  t: { owner: string; group: string; mode: number },
+  opts: { backup?: boolean; dirMode?: number } = {},
+) {
   const full = env.root + path;
-  await fs.mkdir(dirname(full), { recursive: true, mode: 0o755 });
+  await fs.mkdir(dirname(full), { recursive: true, mode: opts.dirMode ?? 0o755 });
   // The first time Meelu replaces a file it did not write, the original is kept next to it.
   const orig = `${full}.meelu-orig`;
-  const current = await fs.readFile(full, 'utf8').catch(() => undefined);
+  const current = opts.backup === false ? undefined : await fs.readFile(full, 'utf8').catch(() => undefined);
   if (current !== undefined && !current.includes('Généré par Meelu') && !(await fs.stat(orig).catch(() => undefined))) {
     await fs.copyFile(full, orig);
     await fs.chmod(orig, 0o600);
@@ -89,6 +96,28 @@ export async function handle(env: Env, req: Request): Promise<Response> {
     case 'write-dkim-key': {
       await atomicWrite(env, `${DKIM_DIR}/${req.domain}.${req.selector}.key`, req.pem, DKIM_OWNER);
       return { ok: true };
+    }
+
+    case 'install-cert': {
+      // The certificate must match its key, name this host and still be valid: a bad pair would stop mail.
+      let cert: X509Certificate;
+      try {
+        cert = new X509Certificate(req.fullchain);
+        if (!cert.checkPrivateKey(createPrivateKey(req.key))) return { ok: false, error: 'Le certificat ne correspond pas à la clé' };
+      } catch {
+        return { ok: false, error: 'Certificat ou clé illisible' };
+      }
+      if (!cert.checkHost(req.host)) return { ok: false, error: `Le certificat ne couvre pas ${req.host}` };
+      if (Date.parse(cert.validTo) <= Date.now()) return { ok: false, error: 'Le certificat a expiré' };
+      const dir = `${TLS_DIR}/${req.host}`;
+      // Previous key and certificate are kept once, to roll back by hand if needed.
+      for (const f of ['privkey.pem', 'fullchain.pem']) {
+        await fs.copyFile(`${env.root}${dir}/${f}`, `${env.root}${dir}/${f}.previous`).catch(() => undefined);
+        await fs.chmod(`${env.root}${dir}/${f}.previous`, 0o600).catch(() => undefined);
+      }
+      await atomicWrite(env, `${dir}/privkey.pem`, req.key, TLS_OWNER, { backup: false, dirMode: 0o750 });
+      await atomicWrite(env, `${dir}/fullchain.pem`, req.fullchain, TLS_OWNER, { backup: false, dirMode: 0o750 });
+      return { ok: true, data: { notAfter: cert.validTo, fingerprint: cert.fingerprint256 } };
     }
 
     case 'remove-dkim-key': {

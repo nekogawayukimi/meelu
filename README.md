@@ -4,7 +4,7 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étape 1 (fondations).** L'administration des domaines, boîtes, alias, clés API, DKIM et DNS via Cloudflare fonctionne. L'installeur n'a pas encore été validé sur une vraie machine. Les certificats Let's Encrypt, les listes de diffusion (Mailman 3) et Debian 13 arrivent aux étapes suivantes (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1 et 3.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare et les certificats Let's Encrypt fonctionnent. L'installeur n'a pas encore été validé sur une vraie machine. Les listes de diffusion (Mailman 3) et Debian 13 arrivent aux étapes suivantes (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
@@ -76,6 +76,18 @@ packaging/  unités systemd durcies
 
 Le schéma interactif et les maquettes sont dans les artefacts du projet.
 
+## Certificats
+
+Un seul certificat couvre le nom du serveur et `mta-sts.<domaine>` pour chaque domaine actif. L'installeur pose d'abord un certificat signé par une CA interne ; en production, Meelu le remplace par un certificat Let's Encrypt une minute après son démarrage, puis le renouvelle 30 jours avant l'expiration (vérification deux fois par jour).
+
+- **Validation** : DNS-01 quand la zone du nom est dans le compte Cloudflare connecté (enregistrement `_acme-challenge` créé puis supprimé), sinon HTTP-01 sur le port 80, que Meelu sert lui-même (validations et redirection vers HTTPS, rien d'autre). Un `mta-sts.<domaine>` sans son CNAME est simplement laissé hors du certificat jusqu'à sa publication.
+- **Mode local** : seule la validation DNS par Cloudflare est possible ; sans elle, la CA interne est conservée.
+- **Installation** : la clé est générée par Meelu, transmise une fois à meelu-agent qui vérifie qu'elle correspond au certificat et au nom avant de l'installer (`/etc/meelu/tls/<hôte>/`, l'ancienne paire gardée en `.previous`), puis Postfix et Dovecot sont rechargés et l'interface bascule sans redémarrage.
+- **Échecs** : nouvel essai après 1 h, 2 h, 4 h… jusqu'à 24 h, pour rester loin des limites de Let's Encrypt. Le serveur de test de Let's Encrypt peut être choisi dans la page Certificats.
+- **MTA-STS** passe en `enforce` dès qu'un certificat Let's Encrypt couvre le serveur en production ; l'identifiant de politique change et l'enregistrement `_mta-sts` est mis à jour dans Cloudflare s'il y existe déjà.
+
+En ligne de commande : `meelu cert` affiche l'état, `meelu cert renew` force une demande.
+
 ## Sécurité
 
 - Pare-feu nftables en refus par défaut ; en mode local, SMTP/IMAP ne sont ouverts qu'aux réseaux déclarés.
@@ -123,7 +135,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | 1. Fondations | Base, API REST, admin (Argon2id, TOTP), domaines, boîtes, alias, clés API, DKIM double clé, DNS + Cloudflare, agent root, configuration Postfix / Dovecot 2.3 / Rspamd / nftables, interface React, installeur | Fait |
 | 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
 | 2. Validation sur vraie machine | Installation complète sur des VM Debian 12 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
-| 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | À faire |
+| 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
 | 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | À faire |
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié, filtres Sieve, quotas affichés | À faire |
 | 6. Supervision | Tableau de bord réel (trafic, spam, file d'attente), rapports DMARC et TLS-RPT, listes noires, alertes, journaux mail et bannissements fail2ban dans l'interface, WebAuthn, sauvegardes chiffrées et restauration | À faire |

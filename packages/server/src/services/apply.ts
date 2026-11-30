@@ -37,6 +37,7 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
     dbPath: cfg.dbPath,
     lanNetworks: settingsList(db, 'lan_networks'),
     sshPort: Number(getSetting(db, 'ssh_port') ?? 22),
+    webPort: cfg.listenPort,
     relayHost: getSetting(db, 'relay_host'),
     dkim: keys.map((k) => ({ domain: k.domain, selector: k.selector })),
   });

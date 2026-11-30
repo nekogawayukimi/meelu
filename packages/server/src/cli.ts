@@ -7,6 +7,9 @@ import { setSetting } from './settings.js';
 import { Mode } from './config.js';
 import { SocketAgent } from './agentClient.js';
 import { applyMailConfig } from './services/apply.js';
+import { publicLookup } from './dns/check.js';
+import { currentCertificate, planCertificate, renewIfNeeded, certState } from './services/certs.js';
+import type { Ctx } from './app.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 const cfg = loadConfig();
@@ -35,7 +38,31 @@ switch (cmd) {
     for (const s of r.steps) console.log(`${s.ok ? 'ok    ' : 'ÉCHEC '} ${s.step}${s.error ? ` : ${s.error}` : ''}`);
     process.exit(r.ok ? 0 : 1);
   }
+  case 'cert': {
+    // meelu cert : état ; meelu cert renew : demande un certificat Let's Encrypt maintenant.
+    const ctx: Ctx = {
+      db: openDb(cfg.dbPath),
+      cfg,
+      box: SecretBox.fromFile(cfg.secretKeyPath),
+      agent: new SocketAgent(cfg.agentSocket),
+      lookup: publicLookup(),
+    };
+    if (args[0] === 'renew') {
+      const r = await renewIfNeeded(ctx, { force: true, actor: { label: 'cli' } });
+      for (const s of r.steps ?? []) console.log(`${s.ok ? 'ok    ' : 'ÉCHEC '} ${s.step}${s.error ? ` : ${s.error}` : ''}`);
+      console.log(`${r.action}${r.reason ? ` (${r.reason})` : ''}${r.error ? ` : ${r.error}` : ''}`);
+      process.exit(r.action === 'failed' ? 1 : 0);
+    }
+    const cur = currentCertificate(ctx);
+    const plan = await planCertificate(ctx);
+    console.log(cur ? `Installé : ${cur.names.join(', ')} — ${cur.issuer} — jusqu'au ${new Date(cur.notAfter * 1000).toLocaleDateString('fr-FR')}` : 'Aucun certificat installé');
+    if (plan.blocked) console.log(`Let's Encrypt : ${plan.blocked}`);
+    for (const n of plan.names) console.log(`  ${n.name} : ${n.method ?? `non couvert (${n.reason})`}`);
+    const st = certState(ctx);
+    if (st.lastError) console.log(`Dernière erreur : ${st.lastError}`);
+    break;
+  }
   default:
-    console.log('Usage : meelu <init [prod|local] | setup-link | apply>');
+    console.log('Usage : meelu <init [prod|local] | setup-link | apply | cert [renew]>');
     process.exit(cmd ? 1 : 0);
 }

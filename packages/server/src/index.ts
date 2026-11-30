@@ -2,23 +2,52 @@ import { loadConfig } from './config.js';
 import { openDb } from './db/index.js';
 import { SecretBox } from './crypto.js';
 import { SocketAgent, FakeAgent } from './agentClient.js';
-import { createApp } from './app.js';
+import { createApp, createHttpApp, type Ctx } from './app.js';
 import { purgeExpiredSessions } from './auth/sessions.js';
-import { createServer } from 'node:https';
-import { readFileSync } from 'node:fs';
+import { startRenewalTimer } from './services/certs.js';
+import { publicLookup } from './dns/check.js';
+import { createServer, type Server as HttpsServer } from 'node:https';
+import { createServer as createHttpServer } from 'node:http';
+import { readFileSync, watchFile } from 'node:fs';
 
 const cfg = loadConfig();
 const db = openDb(cfg.dbPath);
 const box = SecretBox.fromFile(cfg.secretKeyPath, process.env.NODE_ENV !== 'production');
 const agent = process.env.MEELU_FAKE_AGENT === '1' ? new FakeAgent() : new SocketAgent(cfg.agentSocket);
 
-const app = createApp({ db, cfg, box, agent });
+let https: HttpsServer | undefined;
+const ctx: Ctx = {
+  db,
+  cfg,
+  box,
+  agent,
+  lookup: publicLookup(),
+  // A renewed certificate is used for new connections at once, without restarting.
+  onTlsChange: (cert, key) => https?.setSecureContext({ cert, key, minVersion: 'TLSv1.2' }),
+};
+const app = createApp(ctx);
 setInterval(() => purgeExpiredSessions(db), 10 * 60 * 1000).unref();
 
 const tls = cfg.tlsCertPath && cfg.tlsKeyPath;
-const server = tls
-  ? createServer({ cert: readFileSync(cfg.tlsCertPath!), key: readFileSync(cfg.tlsKeyPath!), minVersion: 'TLSv1.2' }, app)
-  : app;
-server.listen(cfg.listenPort, cfg.listenHost, () => {
+if (tls) https = createServer({ cert: readFileSync(cfg.tlsCertPath!), key: readFileSync(cfg.tlsKeyPath!), minVersion: 'TLSv1.2' }, app);
+(https ?? app).listen(cfg.listenPort, cfg.listenHost, () => {
   console.log(`Meelu écoute sur ${tls ? 'https' : 'http'}://${cfg.listenHost}:${cfg.listenPort} (mode ${cfg.mode}, ${cfg.hostname})`);
 });
+
+if (cfg.acmeHttpPort) {
+  createHttpServer(createHttpApp(ctx, cfg.listenPort)).listen(cfg.acmeHttpPort, cfg.listenHost, () => {
+    console.log(`Validation Let's Encrypt et redirection HTTPS sur le port ${cfg.acmeHttpPort}`);
+  });
+}
+if (tls) {
+  startRenewalTimer(ctx);
+  // Also picks up a certificate installed by another process (meelu cert renew).
+  watchFile(cfg.tlsCertPath!, { interval: 60_000 }, (cur, prev) => {
+    if (cur.mtimeMs === prev.mtimeMs) return;
+    try {
+      ctx.onTlsChange!(readFileSync(cfg.tlsCertPath!, 'utf8'), readFileSync(cfg.tlsKeyPath!, 'utf8'));
+    } catch (e) {
+      console.error('Rechargement du certificat impossible :', e);
+    }
+  });
+}

@@ -134,4 +134,26 @@ export const migrations: string[] = [
     WHERE a.source NOT LIKE '@%' AND instr(a.destinations, ',') = 0
       AND a.destinations IN (SELECT address FROM mail_mailboxes);
   `,
+  /* 2: certificats (Let's Encrypt) */ `
+  CREATE TABLE certificates (
+    id          INTEGER PRIMARY KEY,
+    names       TEXT NOT NULL,          -- JSON array, host name first
+    issuer      TEXT NOT NULL,
+    source      TEXT NOT NULL CHECK (source IN ('acme', 'acme-staging')),
+    methods     TEXT NOT NULL,          -- JSON object name -> http-01 | dns-01
+    not_before  INTEGER NOT NULL,
+    not_after   INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    fullchain   TEXT NOT NULL,
+    private_key TEXT NOT NULL,          -- PEM sealed with SecretBox
+    created_at  INTEGER NOT NULL
+  );
+
+  -- HTTP-01 answers, read by the port 80 listener (also from another process, e.g. the CLI).
+  CREATE TABLE acme_challenges (
+    token             TEXT PRIMARY KEY,
+    key_authorization TEXT NOT NULL,
+    expires_at        INTEGER NOT NULL
+  );
+  `,
 ];

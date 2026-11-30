@@ -13,6 +13,8 @@ describe('génération de configuration', () => {
     expect(f['dovecot/meelu-sql.conf.ext']).toContain("'{ARGON2ID}' || password_hash");
     expect(f['rspamd/dkim_signing.conf']).toContain('selector = "m2026ra"');
     expect(f['nftables/meelu.nft']).toContain('tcp dport { 25, 80, 443, 465, 587, 993 } accept');
+    // Interface moved to 8443 because 443 belongs to another web server.
+    expect(generateAll({ ...base, mode: 'prod', webPort: 8443 })['nftables/meelu.nft']).toContain('tcp dport { 25, 80, 443, 465, 587, 993, 8443 } accept');
   });
 
   it('limite les ports mail au réseau local en mode local', () => {

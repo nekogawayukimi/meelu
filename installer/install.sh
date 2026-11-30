@@ -458,6 +458,16 @@ JSON
   chown root:meelu /etc/meelu/meelu.json
   chmod 0640 /etc/meelu/meelu.json
 fi
+# Port 80 : Meelu y répond aux validations Let's Encrypt (HTTP-01) et redirige vers HTTPS.
+# S'il est déjà pris (nginx, Apache…), les certificats passent par Cloudflare (DNS-01).
+if [[ "$MODE" == prod ]]; then
+  owner80="$(port_owner 80)"
+  if [[ -z "$owner80" || "$owner80" == node ]]; then
+    "$NODE_DIR/bin/node" -e '
+      const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
+      if (!c.acmeHttpPort) { c.acmeHttpPort = 80; fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n"); }'
+  fi
+fi
 if [[ ! -f /etc/meelu/secret.key ]]; then
   head -c 32 /dev/urandom | base64 > /etc/meelu/secret.key
   chown meelu:meelu /etc/meelu/secret.key
@@ -466,8 +476,9 @@ fi
 
 # ------------------------------------------------------------------ certificat initial
 # Une CA interne signe le certificat du serveur. En mode local, sa racine est à importer
-# sur les postes. En production, ce certificat est provisoire : il sera remplacé par
-# Let's Encrypt (étape suivante du développement de Meelu).
+# sur les postes. En production, ce certificat est provisoire : Meelu demande un certificat
+# Let's Encrypt une minute après son démarrage, puis le renouvelle 30 jours avant l'expiration
+# (« meelu cert » pour l'état, « meelu cert renew » pour forcer).
 if [[ ! -f "$CERT_DIR/fullchain.pem" ]]; then
   log "Certificat TLS initial"
   install -d -m 0750 -o root -g meelu-mail "$CERT_DIR"
@@ -542,4 +553,6 @@ if [[ "$(runuser -u meelu -- sqlite3 "$DB" 'SELECT COUNT(*) FROM admins')" == 0 
 fi
 if [[ "$MODE" == local ]]; then
   echo "Racine de la CA interne à importer sur vos postes : /etc/meelu/tls/meelu-root-ca.pem"
+else
+  echo "Certificat Let's Encrypt : demandé automatiquement dès que $HOSTNAME_FQDN pointe vers ce serveur (état : meelu cert)."
 fi
