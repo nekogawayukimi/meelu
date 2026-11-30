@@ -6,7 +6,7 @@ After=local-fs.target
 Type=simple
 User=root
 Environment=NODE_ENV=production
-ExecStart=/opt/meelu/node/bin/node /opt/meelu/agent/dist/index.js
+ExecStart=/opt/meelu/bin/node /opt/meelu/agent/dist/index.js
 Restart=on-failure
 RestartSec=3
 RuntimeDirectory=meelu

@@ -72,7 +72,8 @@ latest_tag() {
   echo "${BASH_REMATCH[1]}"
 }
 
-node_bin() { echo "$PREFIX/node/bin/node"; }
+# Node.js retenu à l'installation (celui du système ou la copie embarquée), lien /opt/meelu/bin/node.
+node_bin() { if [[ -e "$PREFIX/bin/node" ]]; then echo "$PREFIX/bin/node"; else echo "$PREFIX/node/bin/node"; fi; }
 cfg_get() { "$(node_bin)" -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); const v = c[process.argv[2]]; console.log(v === undefined ? "" : v);' "$CONFIG" "$1"; }
 
 cli() { runuser -u meelu -- env MEELU_CONFIG="$CONFIG" NODE_ENV=production "$(node_bin)" "$PREFIX/server/dist/cli.js" "$@"; }
@@ -91,6 +92,26 @@ fetch_node() {
   install -d "$dest"
   tar -xJf "$tmp/$file" -C "$dest" --strip-components=1
   rm -rf "${tmp:?}"
+}
+
+# Les modules natifs (SQLite, argon2) du dossier $2 se chargent-ils avec le Node.js $1 ?
+node_compatible() {
+  "$1" -e 'const d = process.argv[1] + "/node_modules/";
+    new (require(d + "better-sqlite3"))(":memory:").close(); require(d + "@node-rs/argon2");' "$2" >/dev/null 2>&1
+}
+# Adapte le module SQLite à une autre version majeure de Node.js (binaire précompilé publié par
+# better-sqlite3, récupéré par npm), dans une copie remise en place seulement si elle se charge.
+adapt_modules() {
+  local node="$1" dir="$2" npm tmp
+  npm="$(dirname "$node")/npm"
+  [[ -x "$npm" ]] || npm="$(command -v npm)" || return 1
+  tmp="$(mktemp -d "$dir.adapt-XXXXXX")"
+  cp -a "$dir/." "$tmp/"
+  if (cd "$tmp" && PATH="$(dirname "$node"):$PATH" "$npm" rebuild better-sqlite3 --no-audit --no-fund >/dev/null 2>&1) \
+    && node_compatible "$node" "$tmp"; then
+    rm -rf "${dir:?}"; mv "$tmp" "$dir"; return 0
+  fi
+  rm -rf "${tmp:?}"; return 1
 }
 
 # L'interface répond-elle ? (derrière nginx : HTTP local ; sinon HTTPS, certificat non vérifié.)
@@ -140,6 +161,12 @@ restore_previous() {
     if [[ -e "$prev/$p" ]]; then mv "$prev/$p" "$PREFIX/$p"; fi
   done
   if [[ -d "$prev/node" ]]; then rm -rf "${PREFIX:?}/node"; mv "$prev/node" "$PREFIX/node"; fi
+  if [[ -f "$prev/NODE_LINK" ]]; then
+    install -d -m 0755 "$PREFIX/bin"; ln -sfn "$(cat "$prev/NODE_LINK")" "$PREFIX/bin/node"
+  else
+    rm -f "$PREFIX/bin/node"
+  fi
+  if [[ -f "$prev/NODE_SOURCE" ]]; then mv -f "$prev/NODE_SOURCE" "$PREFIX/NODE_SOURCE"; else rm -f "$PREFIX/NODE_SOURCE"; fi
   db="$(cfg_get dbPath)"
   if [[ -f "$prev/DB_BACKUP" ]]; then
     local bak; bak="$(cat "$prev/DB_BACKUP")"
@@ -158,10 +185,27 @@ apply_staged() {
   new="$(norm "$(cat "$stage/VERSION")")"
   stamp="$(date +%Y%m%d-%H%M%S)"
 
-  node_want="$(norm "$(cat "$stage/NODE_VERSION" 2>/dev/null || true)")"
-  node_have="$(norm "$("$(node_bin)" -v 2>/dev/null || true)")"
-  if [[ -n "$node_want" && "$node_want" != "$node_have" ]]; then
-    fetch_node "$node_want" "$stage/node"
+  # Node.js : celui du système s'il charge les modules de la nouvelle version (au besoin adaptés),
+  # sinon la copie embarquée, téléchargée si elle manque ou n'est pas à la version demandée.
+  local src sys="" bundled=1
+  src="$(cat "$PREFIX/NODE_SOURCE" 2>/dev/null || echo bundled)"
+  if [[ "$src" == system ]]; then
+    sys="$(readlink -f "$PREFIX/bin/node")"
+    if node_compatible "$sys" "$stage/server"; then
+      bundled=0
+    elif log "Adaptation des modules à Node.js $("$sys" -v) du système" && adapt_modules "$sys" "$stage/server"; then
+      bundled=0
+    else
+      warn "Node.js $("$sys" -v 2>/dev/null) du système ne charge pas les modules de Meelu $new : copie embarquée utilisée."
+    fi
+  fi
+  if [[ $bundled -eq 1 ]]; then
+    node_want="$(norm "$(cat "$stage/NODE_VERSION" 2>/dev/null || true)")"
+    node_have="$(norm "$("$PREFIX/node/bin/node" -v 2>/dev/null || true)")"
+    if [[ -n "$node_want" && "$node_want" != "$node_have" ]] || [[ -z "$node_have" ]]; then
+      [[ -n "$node_want" ]] || die "Archive sans NODE_VERSION et aucune copie embarquée de Node.js."
+      fetch_node "$node_want" "$stage/node"
+    fi
   fi
 
   log "Arrêt de Meelu"
@@ -183,7 +227,18 @@ apply_staged() {
   for p in "${PARTS[@]}"; do
     if [[ -e "$PREFIX/$p" ]]; then mv "$PREFIX/$p" "$PREFIX/previous/$p"; fi
   done
-  if [[ -d "$stage/node" ]]; then mv "$PREFIX/node" "$PREFIX/previous/node"; mv "$stage/node" "$PREFIX/node"; fi
+  if [[ -d "$stage/node" ]]; then
+    if [[ -d "$PREFIX/node" ]]; then mv "$PREFIX/node" "$PREFIX/previous/node"; fi
+    mv "$stage/node" "$PREFIX/node"
+  fi
+  if [[ -L "$PREFIX/bin/node" ]]; then readlink "$PREFIX/bin/node" > "$PREFIX/previous/NODE_LINK"; fi
+  if [[ -f "$PREFIX/NODE_SOURCE" ]]; then cp "$PREFIX/NODE_SOURCE" "$PREFIX/previous/NODE_SOURCE"; fi
+  install -d -m 0755 "$PREFIX/bin"
+  if [[ $bundled -eq 1 ]]; then
+    ln -sfn "$PREFIX/node/bin/node" "$PREFIX/bin/node"; echo bundled > "$PREFIX/NODE_SOURCE"
+  else
+    ln -sfn "$sys" "$PREFIX/bin/node"; echo system > "$PREFIX/NODE_SOURCE"
+  fi
   [[ -f "$bak" ]] && echo "$bak" > "$PREFIX/previous/DB_BACKUP"
   for p in "${PARTS[@]}"; do
     if [[ -e "$stage/$p" ]]; then mv "$stage/$p" "$PREFIX/$p"; fi

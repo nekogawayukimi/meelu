@@ -9,7 +9,7 @@ User=meelu
 Group=meelu
 Environment=NODE_ENV=production
 Environment=MEELU_CONFIG=/etc/meelu/meelu.json
-ExecStart=/opt/meelu/node/bin/node /opt/meelu/server/dist/index.js
+ExecStart=/opt/meelu/bin/node /opt/meelu/server/dist/index.js
 Restart=on-failure
 RestartSec=3
 

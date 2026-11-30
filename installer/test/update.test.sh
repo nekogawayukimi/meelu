@@ -8,12 +8,35 @@ fails=0
 NODE_REAL="$(command -v node)"
 NODE_VER="$(node -p 'process.versions.node')"
 
+# Modules natifs simulés dans $1/node_modules ; « ko » imite un module compilé pour un autre Node.js.
+fake_modules() {
+  mkdir -p "$1/node_modules/better-sqlite3" "$1/node_modules/@node-rs/argon2"
+  if [[ "${2:-ok}" == ko ]]; then
+    echo 'throw new Error("NODE_MODULE_VERSION mismatch");' > "$1/node_modules/better-sqlite3/index.js"
+  else
+    echo 'module.exports = class { close() {} };' > "$1/node_modules/better-sqlite3/index.js"
+  fi
+  echo 'module.exports = {};' > "$1/node_modules/@node-rs/argon2/index.js"
+}
+
 # Fausse installation de la version $1 dans un dossier neuf ; affiche le dossier.
+# $2 = system : Meelu tourne avec le Node.js du système (pas de copie embarquée).
 setup() {
   local root; root="$(mktemp -d)"
-  mkdir -p "$root/opt/node/bin" "$root/bin" "$root/etc" "$root/units" "$root/backups"
-  ln -s "$NODE_REAL" "$root/opt/node/bin/node"
+  mkdir -p "$root/opt/bin" "$root/bin" "$root/etc" "$root/units" "$root/backups"
+  if [[ "${2:-bundled}" == system ]]; then
+    ln -s "$NODE_REAL" "$root/opt/bin/node"; echo system > "$root/opt/NODE_SOURCE"
+  else
+    mkdir -p "$root/opt/node/bin"; ln -s "$NODE_REAL" "$root/opt/node/bin/node"
+    ln -s "$root/opt/node/bin/node" "$root/opt/bin/node"; echo bundled > "$root/opt/NODE_SOURCE"
+  fi
+  # Copie « officielle » de Node.js servie par la fausse nodejs.org.
+  mkdir -p "$root/nodejs/node-v$NODE_VER-linux-x64/bin"
+  ln -s "$NODE_REAL" "$root/nodejs/node-v$NODE_VER-linux-x64/bin/node"
+  tar -C "$root/nodejs" -cJf "$root/nodejs/node-v$NODE_VER-linux-x64.tar.xz" "node-v$NODE_VER-linux-x64"
+  (cd "$root/nodejs" && sha256sum "node-v$NODE_VER-linux-x64.tar.xz" > SHASUMS256.txt)
   for p in server agent web; do mkdir -p "$root/opt/$p"; echo "$1" > "$root/opt/$p/marker"; done
+  fake_modules "$root/opt/server"
   mkdir -p "$root/opt/packaging/systemd" "$root/opt/packaging/bin" "$root/opt/installer"
   echo "unit $1" > "$root/opt/packaging/systemd/meelu.service"
   echo "unit $1" > "$root/opt/packaging/systemd/meelu-agent.service"
@@ -42,7 +65,11 @@ EOF
   cat > "$root/bin/curl" <<'EOF'
 #!/bin/sh
 echo "curl $*" >> "$STUB_LOG"
+out=""; prev=""
+for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
 case "$*" in
+  *nodejs.org*SHASUMS256*) cp "$NODEJS_DIR/SHASUMS256.txt" "$out" ;;
+  *nodejs.org*.tar.xz*) cp "$NODEJS_DIR"/*.tar.xz "$out" ;;
   *url_effective*) echo "https://github.com/nekogawayukimi/meelu/releases/tag/${LATEST:-v0.2.0}" ;;
   *healthz*) [ -z "${FAIL_HEALTH:-}" ] ;;
   *) exit 22 ;;
@@ -61,8 +88,10 @@ EOF
 }
 
 # Archive publiée de la version $2, construite dans $1 ; affiche son chemin.
+# $3 = ko : ses modules natifs ne se chargent pas avec le Node.js du système.
 archive() {
   local root="$1" v="$2" d; d="$(mktemp -d)"
+  mkdir -p "$d/meelu/server"; fake_modules "$d/meelu/server" "${3:-ok}"
   mkdir -p "$d/meelu/packaging/systemd" "$d/meelu/packaging/bin" "$d/meelu/installer"
   for p in server agent web; do mkdir -p "$d/meelu/$p"; echo "$v" > "$d/meelu/$p/marker"; done
   echo "unit $v" > "$d/meelu/packaging/systemd/meelu.service"
@@ -82,7 +111,7 @@ run() {
   env PATH="$root/bin:$PATH" MEELU_PREFIX="$root/opt" MEELU_CONFIG="$root/etc/meelu.json" \
     MEELU_BACKUP_DIR="$root/backups" MEELU_BIN="$root/meelu-bin" MEELU_UNIT_DIR="$root/units" \
     MEELU_LOCK="$root/lock" MEELU_HEALTH_TRIES=1 MEELU_ARCH=amd64 \
-    STUB_LOG="$root/log" STUB_DB="$root/meelu.db" bash "$root/opt/installer/update.sh" "$@" 2>&1
+    STUB_LOG="$root/log" STUB_DB="$root/meelu.db" NODEJS_DIR="$root/nodejs" bash "$root/opt/installer/update.sh" "$@" 2>&1
 }
 
 check() {
@@ -157,6 +186,29 @@ out="$(LATEST=v0.1.0 run "$r" -y)"
 check "déjà la dernière : rien de téléchargé" bash -c "grep -q 'déjà à jour' <<<\"\$1\" && ! grep -q releases/download '$r/log'" _ "$out"
 out="$(run "$r" --version 1.2)"; code=$?
 check "--version mal formée : refusée" test "$code" != 0
+
+# 8. Node.js du système compatible : il reste utilisé, rien n'est téléchargé.
+r="$(setup 0.1.0 system)"; a="$(archive "$r" 0.2.0)"
+out="$(run "$r" --archive "$a" -y)"; code=$?
+check "node système : succès" test "$code" = 0
+check "node système : toujours utilisé" bash -c "grep -qx system '$r/opt/NODE_SOURCE' && [ \"\$(readlink '$r/opt/bin/node')\" = '$NODE_REAL' ]"
+check "node système : pas de copie embarquée" test ! -e "$r/opt/node"
+check "node système : rien de téléchargé sur nodejs.org" bash -c "! grep -q nodejs.org '$r/log'"
+
+# 9. Node.js du système incompatible avec la nouvelle version (l'adaptation des modules échoue) :
+#    copie embarquée téléchargée et vérifiée ; le retour arrière revient au Node.js du système.
+r="$(setup 0.1.0 system)"; a="$(archive "$r" 0.2.0 ko)"
+out="$(run "$r" --archive "$a" -y)"; code=$?
+check "node système incompatible : succès" test "$code" = 0
+check "node système incompatible : copie embarquée" bash -c "grep -qx bundled '$r/opt/NODE_SOURCE' && [ \"\$(readlink '$r/opt/bin/node')\" = '$r/opt/node/bin/node' ] && [ -e '$r/opt/node/bin/node' ]"
+check "node système incompatible : avertissement" grep -q "copie embarquée utilisée" <<<"$out"
+out="$(run "$r" --rollback -y)"; code=$?
+check "node système incompatible : rollback vers le Node.js du système" bash -c "[ $code = 0 ] && grep -qx system '$r/opt/NODE_SOURCE' && [ \"\$(readlink '$r/opt/bin/node')\" = '$NODE_REAL' ]"
+
+# 10. Installation d'avant le lien bin/node : le lien est créé vers la copie embarquée.
+r="$(setup 0.1.0)"; rm -f "$r/opt/bin/node" "$r/opt/NODE_SOURCE"; a="$(archive "$r" 0.2.0)"
+out="$(run "$r" --archive "$a" -y)"; code=$?
+check "ancienne installation : lien créé" bash -c "[ $code = 0 ] && [ \"\$(readlink '$r/opt/bin/node')\" = '$r/opt/node/bin/node' ] && grep -qx bundled '$r/opt/NODE_SOURCE'"
 
 echo
 if [[ $fails -gt 0 ]]; then echo "$fails test(s) en échec"; exit 1; fi
