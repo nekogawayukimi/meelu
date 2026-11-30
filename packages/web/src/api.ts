@@ -93,6 +93,7 @@ export interface ApiKey {
 }
 export interface Settings {
   hostname: string;
+  heloName: string | null;
   mode: 'prod' | 'local';
   adminIps: string[];
   lanNetworks: string[];

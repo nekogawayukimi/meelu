@@ -12,6 +12,11 @@ export interface DkimFile {
 
 export interface GenInput {
   hostname: string;
+  /**
+   * Name announced in HELO/EHLO when sending, when it differs from the host name: the name of the
+   * server's reverse DNS (PTR), which receiving servers compare with the HELO name.
+   */
+  heloName?: string | undefined;
   mode: Mode;
   dbPath: string;
   /** Networks allowed to reach SMTP/IMAP in local mode. */

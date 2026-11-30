@@ -39,6 +39,7 @@ export function SettingsPage() {
   const [relayUser, setRelayUser] = useState('');
   const [relayPassword, setRelayPassword] = useState('');
   const [uiHost, setUiHost] = useState('');
+  const [helo, setHelo] = useState('');
 
   useEffect(() => {
     if (!s.data) return;
@@ -47,6 +48,7 @@ export function SettingsPage() {
     setRelayHost(s.data.relayHost ?? '');
     setRelayUser(s.data.relayUser ?? '');
     setUiHost(s.data.uiHostname);
+    setHelo(s.data.heloName ?? '');
   }, [s.data]);
 
   const switchMode = async (e: FormEvent) => {
@@ -87,6 +89,14 @@ export function SettingsPage() {
           ? 'Domaine enregistré, mais nginx n’a pas pu être rechargé : voir le journal.'
           : 'Vhost nginx mis à jour. Le certificat sera étendu à ce domaine dès qu’il pointera vers le serveur.',
       );
+      await s.reload();
+    }
+  };
+  const saveHelo = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await act.run(() => api<{ applied?: { ok: boolean } }>('/settings', { method: 'PATCH', body: { heloName: helo.trim().toLowerCase() || null } }));
+    if (r) {
+      setMsg(r.applied?.ok === false ? 'Nom enregistré, mais Postfix n’a pas pu être rechargé : voir le journal.' : 'Nom d’envoi enregistré et appliqué.');
       await s.reload();
     }
   };
@@ -199,6 +209,22 @@ export function SettingsPage() {
           </button>
         </form>
       )}
+
+      <form className="card" onSubmit={saveHelo}>
+        <h2>DNS inverse</h2>
+        <p className="muted">
+          Le DNS inverse (PTR) de l'adresse IP du serveur, fixé par l'hébergeur, n'a pas à être {session.hostname}. S'il porte un autre nom, indiquez-le ici :
+          Postfix se présentera sous ce nom en envoi (HELO), comme l'attendent les serveurs destinataires. Ce nom doit lui-même pointer vers l'adresse IP du serveur.
+        </p>
+        <div className="f">
+          <label htmlFor="helo">Nom du DNS inverse</label>
+          <input id="helo" className="in mono" value={helo} onChange={(e) => setHelo(e.target.value)} placeholder={session.hostname} />
+          <small>Vide quand le DNS inverse est {session.hostname}. Vérification : dig -x &lt;adresse IP du serveur&gt;.</small>
+        </div>
+        <button className="btn g" disabled={act.busy}>
+          Enregistrer
+        </button>
+      </form>
 
       <form className="card" onSubmit={saveRelay}>
         <h2>Relais sortant</h2>

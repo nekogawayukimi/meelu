@@ -54,6 +54,7 @@ export function adminRoutes(ctx: Ctx): Router {
   // --- Paramètres ---
   const readSettings = () => ({
     hostname: ctx.cfg.hostname,
+    heloName: getSetting(db, 'helo_name') ?? null,
     mode: getMode(db, ctx.cfg.mode),
     adminIps: settingsList(db, 'admin_ips'),
     lanNetworks: settingsList(db, 'lan_networks'),
@@ -87,6 +88,8 @@ export function adminRoutes(ctx: Ctx): Router {
           relayUser: z.string().trim().max(200).regex(/^\S+$/, 'Identifiant sans espace').nullable().optional(),
           relayPassword: z.string().min(1).max(500).regex(/^[^\r\n]+$/, 'Mot de passe sur une seule ligne').nullable().optional(),
           uiHostname: DomainName.nullable().optional(),
+          /** Reverse DNS (PTR) name of the server's IP, announced in HELO when it differs from hostname. */
+          heloName: DomainName.nullable().optional(),
           /** Required when switching mode, to avoid accidental switches. */
           confirmHostname: z.string().optional(),
         })
@@ -124,9 +127,13 @@ export function adminRoutes(ctx: Ctx): Router {
         if (b.uiHostname && b.uiHostname !== ctx.cfg.hostname) setSetting(db, 'ui_hostname', b.uiHostname);
         else db.prepare("DELETE FROM settings WHERE key = 'ui_hostname'").run();
       }
+      if (b.heloName !== undefined) {
+        if (b.heloName && b.heloName !== ctx.cfg.hostname) setSetting(db, 'helo_name', b.heloName);
+        else db.prepare("DELETE FROM settings WHERE key = 'helo_name'").run();
+      }
       const after = readSettings();
       audit(db, actorOf(req), 'settings.updated', Object.keys(b).filter((k) => k !== 'confirmHostname').join(','));
-      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'relayUser', 'relayPassword', 'firewall', 'uiHostname'].some((k) => k in b);
+      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'relayUser', 'relayPassword', 'firewall', 'uiHostname', 'heloName'].some((k) => k in b);
       const applied = needsApply ? await applyMailConfig(db, ctx.cfg, ctx.box, ctx.agent) : undefined;
       // A new interface domain must enter the certificate: checked now, in the background.
       if (b.uiHostname !== undefined && ctx.cfg.proxy === 'nginx') void renewIfNeeded(ctx, { actor: actorOf(req) }).catch(() => undefined);

@@ -6,6 +6,10 @@ export const TLS_DIR = '/etc/meelu/tls';
 export function postfixMain(i: GenInput): string {
   const host = safe(i.hostname, 'hostname');
   const relay = i.relayHost ? relayConf(i) : '';
+  const helo =
+    i.heloName && i.heloName !== i.hostname
+      ? `# Nom annoncé en envoi : celui du DNS inverse de l'adresse IP, qui diffère du nom d'hôte.\nsmtp_helo_name = ${safe(i.heloName, 'nom HELO')}\n`
+      : '';
   return `${HEADER}
 # --- Identité ---
 myhostname = ${host}
@@ -18,7 +22,7 @@ smtpd_banner = $myhostname ESMTP
 biff = no
 append_dot_mydomain = no
 compatibility_level = 3.6
-${relay}
+${helo}${relay}
 # --- TLS entrant ---
 smtpd_tls_chain_files = ${TLS_DIR}/${host}/privkey.pem, ${TLS_DIR}/${host}/fullchain.pem
 smtpd_tls_security_level = may

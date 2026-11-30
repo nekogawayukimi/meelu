@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { setup, login } from './helpers.js';
 import { verifyPassword } from '../src/auth/passwords.js';
 import { privateKeyPem, publicMatches, listDkimKeys } from '../src/services/dkim.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 describe('domaines, boîtes et alias', () => {
   it('crée un domaine avec ses deux clés DKIM et applique la config', async () => {
@@ -97,5 +99,21 @@ describe('relais sortant', () => {
     expect(stored).not.toContain('secret-relais-123');
     expect(agent.calls.some((c) => c.action === 'install-config' && c.names.includes('postfix/relay-password'))).toBe(true);
     await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ relayPassword: 'deux\nlignes' }).expect(400);
+  });
+});
+
+describe('DNS inverse différent du nom d’hôte', () => {
+  it('annonce le nom du DNS inverse en HELO, sans changer le nom d’hôte', async () => {
+    const { app, cfg } = await setup();
+    const { a, csrf } = await login(app);
+    const r = await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ heloName: 'vps-12-34.hebergeur.net' }).expect(200);
+    expect(r.body.settings).toMatchObject({ hostname: 'mail.example.org', heloName: 'vps-12-34.hebergeur.net' });
+    const main = readFileSync(join(cfg.stagingDir, 'postfix/main.cf'), 'utf8');
+    expect(main).toContain('myhostname = mail.example.org');
+    expect(main).toContain('smtp_helo_name = vps-12-34.hebergeur.net');
+    await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ heloName: 'pas un nom\nrelayhost=x' }).expect(400);
+    const r2 = await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ heloName: null }).expect(200);
+    expect(r2.body.settings.heloName).toBeNull();
+    expect(readFileSync(join(cfg.stagingDir, 'postfix/main.cf'), 'utf8')).not.toContain('smtp_helo_name');
   });
 });

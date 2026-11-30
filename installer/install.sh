@@ -24,6 +24,7 @@ FIREWALL=auto
 WEB_PORT=""
 PROXY=auto
 UI_DOMAIN=""
+HELO_NAME=""
 PREFIX=/opt/meelu
 NODE_VERSION=22.23.0
 NODE_MODE=auto
@@ -361,6 +362,7 @@ Usage : install.sh [options]
   --lan CIDR[,CIDR]       Réseaux autorisés en mode local (ex. 192.168.1.0/24)
   --ssh-port PORT         Port SSH à garder ouvert dans le pare-feu (défaut : 22)
   --ui-domain DOMAINE     Domaine ou sous-domaine de l'interface, publié par un vhost nginx
+  --helo-name NOM         Nom du DNS inverse (PTR) de l'IP, s'il diffère du nom d'hôte (détecté sinon)
   --proxy MODE            auto (défaut), nginx ou none
   --web-port PORT         Port de l'interface (défaut : 443 en prod, 8443 en local)
   --firewall MODE         auto (défaut), nftables ou none (vous gérez le pare-feu)
@@ -391,6 +393,7 @@ while [[ $# -gt 0 ]]; do
     --version) RELEASE="$2"; shift 2 ;;
     --web-port) WEB_PORT="$2"; shift 2 ;;
     --ui-domain) UI_DOMAIN="$2"; shift 2 ;;
+    --helo-name) HELO_NAME="$2"; shift 2 ;;
     --proxy) PROXY="$2"; shift 2 ;;
     --node) NODE_MODE="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
@@ -414,6 +417,7 @@ done
 [[ -z "$WEB_PORT" || "$WEB_PORT" =~ ^[0-9]{1,5}$ ]] || die "--web-port invalide."
 [[ "$PROXY" =~ ^(auto|nginx|none)$ ]] || die "--proxy doit valoir auto, nginx ou none."
 [[ "$NODE_MODE" =~ ^(auto|system|bundled)$ ]] || die "--node doit valoir auto, system ou bundled."
+[[ -z "$HELO_NAME" || "$HELO_NAME" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "--helo-name : nom de domaine invalide."
 [[ -z "$UI_DOMAIN" || "$UI_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "--ui-domain : nom de domaine invalide."
 # Un domaine d'interface demande nginx ; nginx déjà installé est réutilisé.
 if [[ -n "$UI_DOMAIN" && "$PROXY" == auto ]]; then PROXY=nginx; fi
@@ -431,9 +435,22 @@ case "$ARCH" in amd64) NODE_ARCH=x64 ;; arm64) NODE_ARCH=arm64 ;; *) die "Archit
 if [[ "$MODE" == prod ]]; then
   PUBLIC_IP="$(curl -fsS4 --max-time 5 https://api.ipify.org || true)"
   if [[ -n "$PUBLIC_IP" ]]; then
-    PTR="$(getent hosts "$PUBLIC_IP" | awk '{print $2}' || true)"
-    [[ "$PTR" == "$HOSTNAME_FQDN" ]] \
-      || warn "Le DNS inverse de $PUBLIC_IP est « ${PTR:-absent} » et non $HOSTNAME_FQDN : demandez la correction à votre hébergeur, sinon vos messages iront en spam."
+    # Le DNS inverse (PTR) n'a pas à être le nom d'hôte : il doit exister et pointer à son tour
+    # vers l'IP. S'il porte un autre nom, Postfix l'annonce en envoi (HELO), comme l'attendent
+    # les serveurs destinataires.
+    if command -v dig >/dev/null; then PTR="$(dig +short -x "$PUBLIC_IP" 2>/dev/null | head -n1 || true)"
+    else PTR="$(getent hosts "$PUBLIC_IP" | awk '{print $2}' || true)"; fi
+    PTR="$(echo "${PTR%.}" | tr 'A-Z' 'a-z')"
+    if [[ -z "$PTR" ]]; then
+      warn "L'adresse $PUBLIC_IP n'a pas de DNS inverse : demandez-en un à votre hébergeur (par exemple $HOSTNAME_FQDN), sinon vos messages iront en spam."
+    elif [[ "$PTR" != "$HOSTNAME_FQDN" ]]; then
+      if getent ahostsv4 "$PTR" | awk '{print $1}' | grep -qxF "$PUBLIC_IP"; then
+        [[ -n "$HELO_NAME" || ! "$PTR" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || HELO_NAME="$PTR"
+        log "DNS inverse de $PUBLIC_IP : $PTR. Postfix s'annoncera sous $HELO_NAME en envoi ; le nom d'hôte reste $HOSTNAME_FQDN."
+      else
+        warn "Le DNS inverse de $PUBLIC_IP est $PTR, mais ce nom ne pointe pas vers $PUBLIC_IP : faites-le pointer vers le serveur ou demandez à l'hébergeur un DNS inverse qui y pointe, sinon vos messages iront en spam."
+      fi
+    fi
   fi
 fi
 
@@ -733,6 +750,9 @@ runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('firew
 DOVECOT_VERSION="$(dovecot --version 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' || echo 2.3)"
 [[ "$DOVECOT_VERSION" == 2.4 ]] || DOVECOT_VERSION=2.3
 runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('dovecot_version','$DOVECOT_VERSION') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+if [[ -n "$HELO_NAME" && "$HELO_NAME" != "$HOSTNAME_FQDN" ]]; then
+  runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('helo_name','$HELO_NAME') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+fi
 if [[ -n "$UI_DOMAIN" && "$UI_DOMAIN" != "$HOSTNAME_FQDN" ]]; then
   runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('ui_hostname','$UI_DOMAIN') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
 fi
