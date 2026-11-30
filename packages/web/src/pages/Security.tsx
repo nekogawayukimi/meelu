@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, fmtDate } from '../api';
+import { api, fmtDate, getCsrf } from '../api';
 import { useAction, useResource } from '../hooks';
 import { useSession } from '../App';
 
@@ -123,6 +123,89 @@ export function Security() {
           </tbody>
         </table>
       </div>
+      <Bans />
+      <Backup />
     </>
+  );
+}
+
+function Bans() {
+  const { me } = useSession();
+  const bans = useResource<Record<string, string[]>>('/system/bans');
+  const act = useAction();
+  const unban = (jail: string, ip: string) =>
+    void act.run(async () => (await api(`/system/bans/${jail}/${encodeURIComponent(ip)}`, { method: 'DELETE' }), await bans.reload()));
+  const all = Object.entries(bans.data ?? {}).flatMap(([jail, ips]) => ips.map((ip) => ({ jail, ip })));
+  return (
+    <div className="card">
+      <h2>Adresses bannies (fail2ban)</h2>
+      <p className="muted">Après 8 échecs d'authentification SMTP ou IMAP en une heure, l'adresse est bloquée 24 heures.</p>
+      {bans.error && <div className="err">{bans.error}</div>}
+      {act.error && <div className="err">{act.error}</div>}
+      {all.map((b) => (
+        <div className="row" key={`${b.jail}-${b.ip}`}>
+          <span>
+            <span className="mono">{b.ip}</span> <span className="b n">{b.jail === 'dovecot' ? 'IMAP' : 'SMTP'}</span>
+          </span>
+          {me.role === 'admin' && (
+            <button className="btn s g" onClick={() => unban(b.jail, b.ip)}>
+              Débloquer
+            </button>
+          )}
+        </div>
+      ))}
+      {bans.data && all.length === 0 && <p className="muted">Aucune adresse bannie.</p>}
+    </div>
+  );
+}
+
+function Backup() {
+  const { me } = useSession();
+  const [pass, setPass] = useState('');
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  if (me.role !== 'admin') return null;
+  const download = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(undefined);
+    try {
+      const res = await fetch('/api/v1/system/backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': getCsrf() ?? '' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ passphrase: pass }),
+      });
+      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { message?: string }).message ?? `Erreur ${res.status}`);
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'meelu.meelubk';
+      const url = URL.createObjectURL(await res.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+      setPass('');
+    } catch (x) {
+      setErr((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="card" onSubmit={download}>
+      <h2>Sauvegarde chiffrée</h2>
+      <p className="muted">
+        Contient la base Meelu (domaines, boîtes, alias, listes, clés DKIM, réglages, journal) et la clé qui protège les secrets, chiffrées avec votre phrase de passe. Les messages
+        (/var/vmail) ne sont pas inclus. Restauration : <span className="mono">meelu restore fichier.meelubk</span>.
+      </p>
+      {err && <div className="err">{err}</div>}
+      <div className="f">
+        <label htmlFor="bp">Phrase de passe (12 caractères minimum, à conserver à part)</label>
+        <input id="bp" className="in" type="password" autoComplete="new-password" minLength={12} value={pass} onChange={(e) => setPass(e.target.value)} required />
+      </div>
+      <button className="btn g" disabled={busy}>
+        {busy ? 'Préparation…' : 'Télécharger la sauvegarde'}
+      </button>
+    </form>
   );
 }

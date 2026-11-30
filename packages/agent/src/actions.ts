@@ -4,7 +4,7 @@ import { promises as fs, constants } from 'node:fs';
 import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import type { Request, Response } from './protocol.js';
-import { TARGETS, SERVICES, STATUS_UNITS, DKIM_DIR, DKIM_OWNER, TLS_DIR, TLS_OWNER } from './targets.js';
+import { TARGETS, SERVICES, STATUS_UNITS, DKIM_DIR, DKIM_OWNER, TLS_DIR, TLS_OWNER, JAILS } from './targets.js';
 
 const pexec = promisify(execFile);
 
@@ -88,6 +88,45 @@ export async function handle(env: Env, req: Request): Promise<Response> {
         usage[c[iu]!] = (usage[c[iu]!] ?? 0) + Number(c[iv]) || 0;
       }
       return { ok: true, data: { usage } };
+    }
+
+    case 'queue-list': {
+      const r = await env.run(['postqueue', '-j']);
+      if (r.code !== 0) return { ok: false, error: `postqueue : ${r.stderr.trim().slice(0, 500)}` };
+      const items = r.stdout
+        .split('\n')
+        .filter(Boolean)
+        .slice(0, 1000)
+        .map((l) => {
+          const j = JSON.parse(l) as { queue_name: string; queue_id: string; arrival_time: number; message_size: number; sender: string; recipients: { address: string; delay_reason?: string }[] };
+          return { queue: j.queue_name, id: j.queue_id, arrival: j.arrival_time, size: j.message_size, sender: j.sender, recipients: j.recipients };
+        });
+      return { ok: true, data: { items } };
+    }
+
+    case 'queue-flush': {
+      const r = await env.run(['postqueue', '-f']);
+      return r.code === 0 ? { ok: true } : { ok: false, error: `postqueue : ${r.stderr.trim().slice(0, 500)}` };
+    }
+
+    case 'queue-delete': {
+      const r = await env.run(['postsuper', '-d', req.id]);
+      return r.code === 0 ? { ok: true } : { ok: false, error: `postsuper : ${r.stderr.trim().slice(0, 500)}` };
+    }
+
+    case 'bans': {
+      const bans: Record<string, string[]> = {};
+      for (const jail of JAILS) {
+        const r = await env.run(['fail2ban-client', 'get', jail, 'banned']);
+        // Output is a Python list: ['192.0.2.1', '2001:db8::1']
+        bans[jail] = r.code === 0 ? [...r.stdout.matchAll(/'([0-9a-fA-F:.]+)'/g)].map((m) => m[1]!) : [];
+      }
+      return { ok: true, data: { bans } };
+    }
+
+    case 'unban': {
+      const r = await env.run(['fail2ban-client', 'set', req.jail, 'unbanip', req.ip]);
+      return r.code === 0 ? { ok: true } : { ok: false, error: `fail2ban : ${(r.stderr || r.stdout).trim().slice(0, 500)}` };
     }
 
     case 'install-config': {

@@ -4,6 +4,8 @@ export const setCsrf = (t: string | undefined) => {
   csrf = t;
 };
 
+export const getCsrf = () => csrf;
+
 export class ApiError extends Error {
   constructor(
     public status: number,

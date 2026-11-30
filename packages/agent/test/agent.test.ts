@@ -116,3 +116,26 @@ describe('quotas', () => {
     expect(ran[0]).toEqual(['doveadm', '-f', 'tab', 'quota', 'get', '-A']);
   });
 });
+
+describe('file d’attente et bannissements', () => {
+  it('lit la file Postfix en JSON', async () => {
+    const line = JSON.stringify({ queue_name: 'deferred', queue_id: 'A1B2C3D4E5', arrival_time: 1, message_size: 900, sender: 'a@b.fr', recipients: [{ address: 'x@y.fr', delay_reason: 'connection timed out' }] });
+    const { e } = env({ code: 0, stderr: '', stdout: `${line}\n` });
+    expect(await handle(e, Request.parse({ action: 'queue-list' }))).toEqual({
+      ok: true,
+      data: { items: [{ queue: 'deferred', id: 'A1B2C3D4E5', arrival: 1, size: 900, sender: 'a@b.fr', recipients: [{ address: 'x@y.fr', delay_reason: 'connection timed out' }] }] },
+    });
+  });
+
+  it('refuse un identifiant de message ou une IP invalides', () => {
+    expect(Request.safeParse({ action: 'queue-delete', id: 'ALL' }).success).toBe(false);
+    expect(Request.safeParse({ action: 'queue-delete', id: '-d x' }).success).toBe(false);
+    expect(Request.safeParse({ action: 'unban', jail: 'sshd', ip: '192.0.2.1' }).success).toBe(false);
+    expect(Request.safeParse({ action: 'unban', jail: 'dovecot', ip: '192.0.2.1; rm' }).success).toBe(false);
+  });
+
+  it('lit les IP bannies par fail2ban', async () => {
+    const { e } = env({ code: 0, stderr: '', stdout: "['192.0.2.1', '2001:db8::1']\n" });
+    expect(await handle(e, Request.parse({ action: 'bans' }))).toEqual({ ok: true, data: { bans: { 'postfix-sasl': ['192.0.2.1', '2001:db8::1'], dovecot: ['192.0.2.1', '2001:db8::1'] } } });
+  });
+});

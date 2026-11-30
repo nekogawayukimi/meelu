@@ -17,6 +17,8 @@ import { dnsRoutes, mtaStsPolicy } from './routes/dns.js';
 import { adminRoutes } from './routes/admin.js';
 import { certRoutes } from './routes/certs.js';
 import { listRoutes } from './routes/lists.js';
+import { systemRoutes } from './routes/system.js';
+import type { DnsblLookup } from './services/monitoring.js';
 import type { AcmeFactory } from './services/certs.js';
 import { now } from './db/index.js';
 import { HttpError } from './errors.js';
@@ -35,6 +37,8 @@ export interface Ctx {
   /** Called after a new certificate is installed, so the HTTPS listener can switch to it. */
   onTlsChange?: (fullchain: string, key: string) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** DNS blocklist resolver (system resolver by default). */
+  dnsbl?: DnsblLookup;
 }
 
 /** HTTP-01 answer for Let's Encrypt, stored in the database by the certificate service. */
@@ -106,6 +110,7 @@ export function createApp(input: Omit<Ctx, 'lookup'> & { lookup?: Lookup }) {
   api.use(dnsRoutes(ctx));
   api.use(adminRoutes(ctx));
   api.use(certRoutes(ctx));
+  api.use(systemRoutes(ctx));
   api.use((_req, _res, next) => next(new HttpError(404, 'not_found', 'Route inconnue')));
   api.use(errorHandler);
   app.use('/api/v1', api);

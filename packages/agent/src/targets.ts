@@ -41,4 +41,7 @@ export const SERVICES = {
   nftables: { check: ['nft', '-c', '-f', '/etc/nftables.d/meelu.nft'], reload: ['nft', '-f', '/etc/nftables.d/meelu.nft'] },
 } as const;
 
+/** fail2ban jails configured by the installer. */
+export const JAILS = ['postfix-sasl', 'dovecot'] as const;
+
 export const STATUS_UNITS = ['postfix', 'dovecot', 'rspamd', 'redis-server', 'mailman3', 'nftables', 'fail2ban'] as const;

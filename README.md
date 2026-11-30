@@ -4,7 +4,7 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étapes 1, 3, 4 et 5.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1, 3, 4, 5 et 6.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
@@ -148,7 +148,8 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
 | 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | Fait |
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
-| 6. Supervision | Tableau de bord réel (trafic, spam, file d'attente), rapports DMARC et TLS-RPT, listes noires, alertes, journaux mail et bannissements fail2ban dans l'interface, WebAuthn, sauvegardes chiffrées et restauration | À faire |
+| 6. Supervision | Tableau de bord (file d'attente, compteurs Rspamd, listes noires, expiration du certificat), gestion de la file, bannissements fail2ban, sauvegarde chiffrée et `meelu restore` | Fait |
+| 6 bis. Supervision avancée | Rapports DMARC et TLS-RPT, alertes par e-mail, journaux mail dans l'interface, WebAuthn | À faire |
 | 7. Distribution | Paquets `.deb` signés, dépôt APT, script `get.meelu.dev`, mises à jour, documentation OpenAPI | À faire |
 
 L'API destinée aux applications tierces est décrite pour un assistant dans [docs/meelu-api-pour-claude.md](docs/meelu-api-pour-claude.md).

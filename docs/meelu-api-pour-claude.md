@@ -37,7 +37,7 @@ Cette fiche s'adresse à un assistant (Claude ou autre) qui doit piloter un serv
 | `dns:write` | appliquer le plan Cloudflare |
 | `stats:read` | état des services et compteurs |
 
-Les clés API ne peuvent jamais gérer les clés API, les paramètres du serveur, les certificats, le jeton Cloudflare ni le journal d'audit : ces actions sont réservées aux administrateurs connectés.
+Les clés API ne peuvent jamais gérer les clés API, les paramètres du serveur, les certificats, la purge de la file d'attente, les bannissements, les sauvegardes, le jeton Cloudflare ni le journal d'audit : ces actions sont réservées aux administrateurs connectés.
 
 ## Erreurs
 
@@ -197,6 +197,11 @@ Les routes Cloudflare demandent qu'un administrateur ait connecté un jeton Clou
 | Méthode et chemin | Portée | Réponse |
 | --- | --- | --- |
 | `GET /system/status` | `stats:read` | `200 { hostname, mode, counts: { domains, mailboxes, aliases, lists, apiKeys }, services, agentError? }` |
+| `GET /system/queue` | `stats:read` | `200 [{ queue: "active" \| "deferred" \| "hold" …, id, arrival, size, sender, recipients: [{ address, delay_reason? }] }]` |
+| `GET /system/spam` | `stats:read` | `200 { scanned, actions: { reject, "add header", greylist, "no action" … }, learned }` (compteurs Rspamd depuis son démarrage) |
+| `GET /system/blacklists` | `stats:read` | `200 [{ ip, list, status: "clean" \| "listed" \| "unknown", detail? }]` |
+| `GET /system/health` | `stats:read` | `200 { certificate: { names, source, notAfter } \| null }` |
+| `GET /mailboxes/usage` | `mailboxes:read` | `200 { "<adresse>": <Mio utilisés> }` |
 
 `services` associe chaque service (`postfix`, `dovecot`, `rspamd`, `redis-server`, `mailman3`, `nftables`, `fail2ban`) à son état systemd (`active`, `inactive`, `failed`…). Il vaut `null` si l'agent système est injoignable, avec la raison dans `agentError`.
 
