@@ -11,7 +11,7 @@ run_case() {
     set -e; exec 2>&1
     MEELU_SOURCE_ONLY=1 source "$HERE/../install.sh"
     MEELU_ROOT="$(mktemp -d)"
-    MODE=prod SSH_PORT=22 FIREWALL=auto WEB_PORT="" PREFIX=/opt/meelu
+    MODE=prod SSH_PORT=22 FIREWALL=auto WEB_PORT="" PREFIX=/opt/meelu PROXY=auto UI_DOMAIN="" HOSTNAME_FQDN=mail.example.org
     # Faux système par défaut : rien d'installé, rien qui écoute.
     pkg_installed() { [[ " ${PKGS:-} " == *" $1 "* ]]; }
     unit_active() { [[ " ${UNITS:-} " == *" $1 "* ]]; }
@@ -45,7 +45,11 @@ run_case "exim est repris" "Exim est installé" 'PKGS="exim4-daemon-light"'
 run_case "sendmail bloque" "^BLOCK=1$" 'PKGS="sendmail-bin"'
 run_case "port 25 pris par un autre programme" "Le port 25 est utilisé par « docker-proxy »" 'PORT_25=docker-proxy'
 run_case "port 25 tenu par postfix accepté" "^BLOCK=0$" 'PORT_25=master'
-run_case "port 443 pris : proposer le port 8443" "FIX: WEB_PORT=8443" 'PORT_443=nginx'
+run_case "port 443 pris par apache : proposer le port 8443" "FIX: WEB_PORT=8443" 'PORT_443=apache2'
+run_case "port 443 pris par nginx : proposer un vhost" "FIX: PROXY=nginx" 'PORT_443=nginx'
+run_case "--proxy none avec nginx : port 8443" "FIX: WEB_PORT=8443" 'PORT_443=nginx; PROXY=none'
+run_case "--ui-domain avec nginx en place : rien de bloquant" "^BLOCK=0$" 'PORT_443=nginx; PORT_80=nginx; PROXY=nginx'
+run_case "proxy nginx mais apache sur 80 : bloquant" "Le port 80 est utilisé par « apache2 »" 'PORT_80=apache2; PROXY=nginx'
 run_case "--web-port contourne nginx" "^BLOCK=0$" 'PORT_443=nginx; WEB_PORT=8443'
 run_case "ufw actif : pare-feu laissé tel quel" "^FIREWALL=none$" 'UNITS="ufw"'
 run_case "opendkim arrêté" "opendkim tourne" 'UNITS="opendkim"'
@@ -66,7 +70,8 @@ run_case "Mailman 3 déjà configuré : repris" "Mailman 3 est déjà configuré
 run_case "Mailman 3 déjà configuré par Meelu : rien" "^ADOPT=0$" 'mkdir -p "$MEELU_ROOT/etc/mailman3"; echo "# Configuré par Meelu" > "$MEELU_ROOT/etc/mailman3/mailman.cfg"'
 # Résolution non interactive.
 run_case "--replace applique tout" "RUN: fix_purge sendmail-bin" 'PKGS="sendmail-bin"; REPLACE=1; RESOLVE=1'
-run_case "--replace déplace l'interface" "WEB_PORT=8443 FIREWALL=nftables" 'PORT_443=nginx; REPLACE=1; RESOLVE=1'
+run_case "--replace déplace l'interface" "WEB_PORT=8443 FIREWALL=nftables" 'PORT_443=apache2; REPLACE=1; RESOLVE=1'
+run_case "--replace passe par nginx" "RUN: PROXY=nginx" 'PORT_443=nginx; REPLACE=1; RESOLVE=1'
 run_case "sans --replace en non interactif : arrêt" "relancez avec --replace|Relancez avec --replace" 'PKGS="sendmail-bin"; RESOLVE=1'
 run_case "bloquant sans action : arrêt même avec --replace" "non résolu" 'PORT_25=haraka; REPLACE=1; RESOLVE=1'
 

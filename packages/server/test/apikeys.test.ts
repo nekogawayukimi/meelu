@@ -15,7 +15,7 @@ describe('clés API', () => {
       .expect(201);
     const key = r.body.key as string;
     expect(key).toMatch(/^mlk_[A-Za-z0-9]{8}_/);
-    expect(JSON.stringify(db.prepare('SELECT * FROM api_keys').all())).not.toContain(key.split('_')[2]);
+    expect(JSON.stringify(db.prepare('SELECT * FROM api_keys').all())).not.toContain(key.slice(13)); // secret after "mlk_<8>_" (it may itself contain "_")
 
     const auth = { Authorization: `Bearer ${key}` };
     await request(app).post('/api/v1/mailboxes').set(auth).send({ address: 'lea@example.org', password: 'long enough password' }).expect(201);

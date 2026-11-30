@@ -101,6 +101,8 @@ export interface Settings {
   relayHost: string | null;
   relayUser: string | null;
   relayPasswordSet: boolean;
+  proxy: 'none' | 'nginx';
+  uiHostname: string;
 }
 
 export const fmtDate = (t: number | null) => (t ? new Date(t * 1000).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '—');

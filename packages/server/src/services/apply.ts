@@ -19,6 +19,21 @@ function relayAuth(db: DB, box: SecretBox): { user: string; password: string } |
   return user && sealed ? { user, password: box.open(sealed) } : undefined;
 }
 
+/** Domain of the interface published by nginx: the mail host name unless one was chosen. */
+export function uiHostname(db: DB, cfg: Config): string {
+  return getSetting(db, 'ui_hostname') ?? cfg.hostname;
+}
+
+function proxyInput(db: DB, cfg: Config) {
+  const domains = db.prepare('SELECT name FROM domains WHERE active = 1 ORDER BY name').all() as { name: string }[];
+  return {
+    uiHostname: uiHostname(db, cfg),
+    mtaStsHosts: domains.map((d) => `mta-sts.${d.name}`),
+    upstreamPort: cfg.listenPort,
+    acmePort: cfg.acmeHttpPort,
+  };
+}
+
 export function settingsList(db: DB, key: string): string[] {
   const v = getSetting(db, key);
   return v ? (JSON.parse(v) as string[]) : [];
@@ -43,7 +58,8 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
     dbPath: cfg.dbPath,
     lanNetworks: settingsList(db, 'lan_networks'),
     sshPort: Number(getSetting(db, 'ssh_port') ?? 22),
-    webPort: cfg.listenPort,
+    webPort: cfg.proxy === 'nginx' ? undefined : cfg.listenPort,
+    proxy: cfg.proxy === 'nginx' ? proxyInput(db, cfg) : undefined,
     relayHost: getSetting(db, 'relay_host'),
     relayAuth: relayAuth(db, box),
     dovecotVersion: getSetting(db, 'dovecot_version') === '2.4' ? '2.4' : '2.3',
@@ -80,7 +96,9 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
   // The relay password does not stay in the staging area once installed.
   rmSync(join(cfg.stagingDir, 'postfix/relay-password'), { force: true });
   if (installed) {
-    const services = (['nftables', 'rspamd', 'dovecot', 'postfix'] as const).filter((s) => manageFirewall || s !== 'nftables');
+    const services = (['nftables', 'rspamd', 'dovecot', 'postfix', 'nginx'] as const).filter(
+      (s) => (manageFirewall || s !== 'nftables') && (cfg.proxy === 'nginx' || s !== 'nginx'),
+    );
     for (const service of services) await run(`Rechargement ${service}`, { action: 'reload', service });
   }
   return { ok: steps.every((s) => s.ok), steps };

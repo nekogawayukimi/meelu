@@ -6,7 +6,7 @@ import { issueSetupToken } from './routes/auth.js';
 import { setSetting } from './settings.js';
 import { Mode } from './config.js';
 import { SocketAgent } from './agentClient.js';
-import { applyMailConfig } from './services/apply.js';
+import { applyMailConfig, uiHostname } from './services/apply.js';
 import { publicLookup } from './dns/check.js';
 import { currentCertificate, planCertificate, renewIfNeeded, certState } from './services/certs.js';
 import type { Ctx } from './app.js';
@@ -30,7 +30,12 @@ switch (cmd) {
   case 'setup-link': {
     const db = openDb(cfg.dbPath);
     const token = issueSetupToken(db);
-    const base = cfg.listenHost === '127.0.0.1' ? `https://127.0.0.1:${cfg.listenPort}` : `https://${cfg.hostname}`;
+    const base =
+      cfg.proxy === 'nginx'
+        ? `https://${uiHostname(db, cfg)}`
+        : cfg.listenHost === '127.0.0.1'
+          ? `https://127.0.0.1:${cfg.listenPort}`
+          : `https://${cfg.hostname}${cfg.listenPort === 443 ? '' : `:${cfg.listenPort}`}`;
     console.log(`Lien de configuration (valable 24 h, usage unique) :\n${base}/setup#${token}`);
     break;
   }

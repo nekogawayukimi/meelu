@@ -26,6 +26,8 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--hostname` | Nom d'hôte du serveur mail, qui doit correspondre au DNS inverse en production |
 | `--lan` | Réseaux autorisés à joindre SMTP/IMAP en mode local |
 | `--ssh-port` | Port SSH laissé ouvert par le pare-feu |
+| `--ui-domain` | Domaine ou sous-domaine de l'interface (ex. `admin.exemple.fr`), publié par un vhost nginx |
+| `--proxy auto\|nginx\|none` | `nginx` publie l'interface par nginx (choisi d'office avec `--ui-domain`, ou proposé quand nginx occupe déjà le port 443) |
 | `--web-port` | Port de l'interface (défaut 443 en production, 8443 en local) |
 | `--firewall auto\|nftables\|none` | `none` si vous gérez vous-même le pare-feu (`auto` choisit `none` quand ufw ou firewalld est actif) |
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
@@ -53,7 +55,8 @@ Pour chaque point, l'installeur indique l'action qu'il propose. En interactif, i
 | Postfix, Dovecot, Rspamd déjà configurés | configuration écrasée ; domaines et comptes existants non importés |
 | OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey | arrêt et désactivation (Rspamd les remplace) |
 | Port mail pris par un service systemd ou un conteneur | arrêt et désactivation du service, ou arrêt du conteneur sans redémarrage automatique |
-| Port 443 pris (nginx, Apache…) | interface Meelu placée sur le port 8443, le serveur web reste en place |
+| Port 443 pris par nginx | interface publiée par un vhost nginx généré par Meelu ; les autres sites restent en place |
+| Port 443 pris par un autre serveur web | interface Meelu placée sur le port 8443, le serveur web reste en place |
 | Ports ouverts que le pare-feu Meelu bloquerait | pare-feu laissé tel quel (à vous d'ouvrir les ports mail) |
 
 Un programme qui tient un port mail hors de systemd et de Docker doit être arrêté à la main. Un point bloquant refusé arrête l'installation, sauf avec `--force`. Aucune boîte ni donnée de messagerie n'est supprimée.
@@ -83,6 +86,14 @@ packaging/  unités systemd durcies
 - **meelu-agent** (root) installe uniquement les fichiers d'une liste fixe, écrit les clés DKIM et recharge les services après un `postfix check` / `doveconf -n` / `rspamadm configtest` / `nft -c` réussi.
 
 Le schéma interactif et les maquettes sont dans les artefacts du projet.
+
+## Interface derrière nginx
+
+Avec `--ui-domain admin.exemple.fr` (ou quand nginx occupe déjà le port 443), Meelu écrit `/etc/nginx/conf.d/meelu.conf` : un vhost pour le domaine de l'interface et les `mta-sts.<domaine>`, qui relaie vers Meelu, lequel n'écoute plus qu'en local (127.0.0.1:8443). Sur le port 80, le vhost ne fait que transmettre les validations Let's Encrypt à Meelu et rediriger vers HTTPS : les certificats restent validés par HTTP même avec nginx.
+
+- Le domaine de l'interface se change ensuite dans **Paramètres** : le vhost est régénéré, vérifié (`nginx -t`) puis rechargé par meelu-agent, et le domaine entre dans le certificat Let's Encrypt de Meelu, qui recharge nginx à chaque renouvellement.
+- Meelu ne fait confiance qu'à l'adresse transmise par le nginx local (`X-Forwarded-For` remplacé, pas complété) : la liste d'IP autorisées pour l'interface s'applique à l'adresse réelle des visiteurs.
+- Le domaine doit pointer vers le serveur (A/AAAA ou CNAME).
 
 ## Listes de diffusion
 
