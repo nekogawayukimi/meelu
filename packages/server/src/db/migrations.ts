@@ -156,4 +156,23 @@ export const migrations: string[] = [
     expires_at        INTEGER NOT NULL
   );
   `,
+  /* 3: listes de diffusion (Mailman 3 Core) */ `
+  CREATE TABLE lists (
+    id          INTEGER PRIMARY KEY,
+    domain_id   INTEGER NOT NULL REFERENCES domains(id),
+    local_part  TEXT NOT NULL,
+    address     TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('discussion', 'announce')),
+    created_at  INTEGER NOT NULL
+  );
+
+  -- Every address Mailman answers for a list, routed by Postfix to Mailman's LMTP server
+  -- (transport_maps) and accepted as a valid recipient (virtual_mailbox_maps).
+  CREATE VIEW mail_list_addresses AS
+    WITH suffix(s) AS (VALUES (''), ('-bounces'), ('-confirm'), ('-join'), ('-leave'), ('-owner'), ('-request'), ('-subscribe'), ('-unsubscribe'))
+    SELECT l.local_part || suffix.s || '@' || d.name AS address, l.address AS list
+    FROM lists l JOIN domains d ON d.id = l.domain_id, suffix
+    WHERE d.active = 1;
+  `,
 ];

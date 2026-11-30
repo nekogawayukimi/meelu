@@ -9,6 +9,7 @@ import { ApiKeys } from './pages/ApiKeys';
 import { Security } from './pages/Security';
 import { SettingsPage } from './pages/Settings';
 import { Certificates } from './pages/Certificates';
+import { Lists, ListDetail } from './pages/Lists';
 
 interface Session {
   me: Me;
@@ -24,6 +25,7 @@ const NAV: [string, string][] = [
   ['/', 'Tableau de bord'],
   ['/domaines', 'Domaines'],
   ['/boites', 'Boîtes et alias'],
+  ['/listes', 'Listes de diffusion'],
   ['/certificats', 'Certificats'],
   ['/cles-api', 'Clés API'],
   ['/securite', 'Sécurité et journaux'],
@@ -103,6 +105,8 @@ export function App() {
               <Route path="/domaines" element={<Domains />} />
               <Route path="/domaines/:name" element={<DomainDetail />} />
               <Route path="/boites" element={<Mailboxes />} />
+              <Route path="/listes" element={<Lists />} />
+              <Route path="/listes/:address" element={<ListDetail />} />
               <Route path="/certificats" element={<Certificates />} />
               <Route path="/cles-api" element={<ApiKeys />} />
               <Route path="/securite" element={<Security />} />

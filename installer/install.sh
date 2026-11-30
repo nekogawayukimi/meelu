@@ -11,6 +11,7 @@ HOSTNAME_FQDN="$(hostname -f 2>/dev/null || hostname)"
 LAN=""
 SSH_PORT=22
 FROM_SOURCE=""
+LISTS=1
 ASSUME_YES=0
 CHECK_ONLY=0
 REPLACE=0
@@ -109,6 +110,10 @@ detect_system() {
   for p in opendkim opendmarc spamassassin spamd amavis amavisd-new postgrey policyd-spf; do
     unit_active "$p" && add_adopt "Le service $p tourne (Rspamd assure ce rôle)." "l'arrêter et le désactiver" "fix_stop $p"
   done
+  if [[ ${LISTS:-1} -eq 1 ]] && sys_file /etc/mailman3/mailman.cfg && ! sys_grep 'Meelu' /etc/mailman3/mailman.cfg; then
+    add_adopt "Mailman 3 est déjà configuré." "remplacer son API et son raccordement à Postfix ; ses listes existantes ne sont pas gérées par Meelu"
+  fi
+  sys_file /etc/mailman/mm_cfg.py && INFO+=("Mailman 2 est présent : il n'est pas modifié ; ses listes ne sont pas reprises.")
 
   # Ports nécessaires : on propose d'arrêter ce qui les occupe.
   for port in 25 465 587 993; do
@@ -271,7 +276,7 @@ run_fixes() {
 # Sauvegarde de tout ce que Meelu peut modifier, avant la moindre écriture.
 backup_existing() {
   local dest paths=() p
-  for p in /etc/postfix /etc/dovecot /etc/rspamd /etc/nftables.conf /etc/nftables.d /etc/fail2ban/jail.d /etc/exim4 /etc/opendkim /etc/opendkim.conf /etc/opendmarc.conf; do
+  for p in /etc/postfix /etc/dovecot /etc/rspamd /etc/nftables.conf /etc/nftables.d /etc/fail2ban/jail.d /etc/exim4 /etc/opendkim /etc/opendkim.conf /etc/opendmarc.conf /etc/mailman3; do
     [[ -e "$p" ]] && paths+=("$p")
   done
   ((${#paths[@]})) || return 0
@@ -298,6 +303,7 @@ Usage : install.sh [options]
   --adopt                 Ancien nom de --replace
   --force                 Continuer malgré des conflits bloquants non résolus (déconseillé)
   --from-source DIR       Installer depuis un dépôt Meelu local (développement)
+  --no-lists              Ne pas installer Mailman 3 (pas de listes de diffusion)
   -y, --yes               Ne pas demander de confirmation
 USAGE
 }
@@ -314,6 +320,7 @@ while [[ $# -gt 0 ]]; do
     --from-source) FROM_SOURCE="$(cd "$2" && pwd)"; shift 2 ;;
     --web-port) WEB_PORT="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
+    --no-lists) LISTS=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
     --replace|--adopt) REPLACE=1; shift ;;
     --force) FORCE=1; shift ;;
@@ -378,6 +385,7 @@ apt-get install -y -qq --no-install-recommends \
   postfix postfix-sqlite \
   dovecot-core dovecot-imapd dovecot-lmtpd dovecot-sqlite dovecot-sieve \
   rspamd redis-server fail2ban $([[ "$FIREWALL" == nftables ]] && echo nftables) \
+  $([[ $LISTS -eq 1 ]] && echo mailman3) \
   sqlite3 openssl ca-certificates curl xz-utils >/dev/null
 
 # ------------------------------------------------------------------ comptes et dossiers
@@ -472,6 +480,44 @@ if [[ ! -f /etc/meelu/secret.key ]]; then
   head -c 32 /dev/urandom | base64 > /etc/meelu/secret.key
   chown meelu:meelu /etc/meelu/secret.key
   chmod 0400 /etc/meelu/secret.key
+fi
+
+# ------------------------------------------------------------------ Mailman 3 (listes)
+# Mailman n'écoute qu'en local : API REST sur 127.0.0.1:8001 (mot de passe aléatoire connu
+# de Meelu seul), LMTP sur 127.0.0.1:8024. Postfix lui remet le courrier des listes d'après
+# la base Meelu ; Mailman renvoie les messages par 127.0.0.1:25, où Rspamd les signe.
+if [[ $LISTS -eq 1 ]]; then
+  log "Mailman 3"
+  MM_PASS="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"
+  python3 - "$HOSTNAME_FQDN" "$MM_PASS" <<'PY'
+import configparser, sys
+host, pw = sys.argv[1], sys.argv[2]
+path = "/etc/mailman3/mailman.cfg"
+c = configparser.ConfigParser(interpolation=None)
+c.optionxform = str
+c.read(path)
+def put(section, **kv):
+    if not c.has_section(section):
+        c.add_section(section)
+    for k, v in kv.items():
+        c.set(section, k, v)
+put("mailman", site_owner=f"postmaster@{host}")
+put("webservice", hostname="127.0.0.1", port="8001", use_https="no", admin_user="meelu", admin_pass=pw)
+put("mta", incoming="mailman.mta.null.NullMTA", outgoing="mailman.mta.deliver.deliver",
+    lmtp_host="127.0.0.1", lmtp_port="8024", smtp_host="127.0.0.1", smtp_port="25")
+put("archiver.prototype", enable="no")
+with open(path, "w") as f:
+    f.write("# Configuré par Meelu : API et raccordement à Postfix réécrits à chaque installation.\n")
+    c.write(f)
+PY
+  chown root:list /etc/mailman3/mailman.cfg
+  chmod 0640 /etc/mailman3/mailman.cfg
+  MM_PASS="$MM_PASS" "$NODE_DIR/bin/node" -e '
+    const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
+    c.mailman = { url: "http://127.0.0.1:8001/3.1", user: "meelu", password: process.env.MM_PASS };
+    fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");'
+  systemctl enable -q mailman3
+  systemctl restart mailman3
 fi
 
 # ------------------------------------------------------------------ certificat initial

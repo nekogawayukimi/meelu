@@ -50,11 +50,14 @@ export function createDomain(db: DB, box: SecretBox, name: string): Domain {
 }
 
 export function deleteDomain(db: DB, name: string): void {
+  if (db.prepare('SELECT 1 FROM lists l JOIN domains d ON d.id = l.domain_id WHERE d.name = ?').get(name)) {
+    throw conflict('Ce domaine porte des listes de diffusion : supprimez-les d’abord');
+  }
   const r = db.prepare('DELETE FROM domains WHERE name = ?').run(name);
   if (r.changes === 0) throw notFound('Domaine');
 }
 
-function domainIdOf(db: DB, address: string): number {
+export function domainIdOf(db: DB, address: string): number {
   const { domain } = splitAddress(address);
   const row = db.prepare('SELECT id FROM domains WHERE name = ?').get(domain) as { id: number } | undefined;
   if (!row) throw badRequest(`Le domaine ${domain} n'est pas géré par ce serveur`);
@@ -94,8 +97,12 @@ export function getMailbox(db: DB, address: string): Mailbox {
   return toMailbox(r);
 }
 
-function addressTaken(db: DB, address: string): boolean {
-  return !!(db.prepare('SELECT 1 FROM mailboxes WHERE address = ?').get(address) ?? db.prepare('SELECT 1 FROM aliases WHERE source = ?').get(address));
+export function addressTaken(db: DB, address: string): boolean {
+  return !!(
+    db.prepare('SELECT 1 FROM mailboxes WHERE address = ?').get(address) ??
+    db.prepare('SELECT 1 FROM aliases WHERE source = ?').get(address) ??
+    db.prepare('SELECT 1 FROM mail_list_addresses WHERE address = ?').get(address)
+  );
 }
 
 export async function createMailbox(
@@ -196,6 +203,7 @@ export function stats(db: DB) {
     domains: one('SELECT COUNT(*) AS n FROM domains'),
     mailboxes: one('SELECT COUNT(*) AS n FROM mailboxes'),
     aliases: one('SELECT COUNT(*) AS n FROM aliases'),
+    lists: one('SELECT COUNT(*) AS n FROM lists'),
     apiKeys: one('SELECT COUNT(*) AS n FROM api_keys WHERE revoked_at IS NULL'),
   };
 }

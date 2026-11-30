@@ -27,6 +27,8 @@ const ConfigSchema = z.object({
   tlsKeyPath: z.string().optional(),
   /** Plain HTTP port answering Let's Encrypt HTTP-01 challenges and redirecting to HTTPS (80 in production). */
   acmeHttpPort: z.coerce.number().int().min(1).max(65535).optional(),
+  /** Mailman 3 Core REST API (local only). Mailing lists are disabled when absent. */
+  mailman: z.object({ url: z.string().default('http://127.0.0.1:8001/3.1'), user: z.string(), password: z.string() }).optional(),
   /** Set when served behind TLS (cookies get the Secure flag). */
   secureCookies: z.boolean().default(true),
   /** Trust X-Forwarded-For from these proxies (Express "trust proxy" value). */

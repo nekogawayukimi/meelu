@@ -17,6 +17,7 @@ export const TARGETS: Record<string, Target> = {
   'postfix/mailboxes.cf': { path: '/etc/postfix/meelu/mailboxes.cf', owner: 'root', group: 'postfix', mode: 0o640 },
   'postfix/aliases.cf': { path: '/etc/postfix/meelu/aliases.cf', owner: 'root', group: 'postfix', mode: 0o640 },
   'postfix/sender-logins.cf': { path: '/etc/postfix/meelu/sender-logins.cf', owner: 'root', group: 'postfix', mode: 0o640 },
+  'postfix/lists.cf': { path: '/etc/postfix/meelu/lists.cf', owner: 'root', group: 'postfix', mode: 0o640 },
   'dovecot/99-meelu.conf': { path: '/etc/dovecot/conf.d/99-meelu.conf', owner: 'root', group: 'dovecot', mode: 0o640 },
   'dovecot/meelu-sql.conf.ext': { path: '/etc/dovecot/meelu-sql.conf.ext', owner: 'root', group: 'dovecot', mode: 0o640 },
   'rspamd/dkim_signing.conf': { path: '/etc/rspamd/local.d/dkim_signing.conf', owner: 'root', group: '_rspamd', mode: 0o640 },
@@ -39,4 +40,4 @@ export const SERVICES = {
   nftables: { check: ['nft', '-c', '-f', '/etc/nftables.d/meelu.nft'], reload: ['nft', '-f', '/etc/nftables.d/meelu.nft'] },
 } as const;
 
-export const STATUS_UNITS = ['postfix', 'dovecot', 'rspamd', 'redis-server', 'nftables', 'fail2ban'] as const;
+export const STATUS_UNITS = ['postfix', 'dovecot', 'rspamd', 'redis-server', 'mailman3', 'nftables', 'fail2ban'] as const;

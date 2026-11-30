@@ -4,7 +4,7 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étapes 1 et 3.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare et les certificats Let's Encrypt fonctionnent. L'installeur n'a pas encore été validé sur une vraie machine. Les listes de diffusion (Mailman 3) et Debian 13 arrivent aux étapes suivantes (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1, 3 et 4.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. L'installeur n'a pas encore été validé sur une vraie machine. Debian 13 arrive à l'étape suivante (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
@@ -27,6 +27,7 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--firewall auto\|nftables\|none` | `none` si vous gérez vous-même le pare-feu (`auto` choisit `none` quand ufw ou firewalld est actif) |
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
 | `--replace` | Applique sans question toutes les actions de remplacement proposées (alias : `--adopt`) |
+| `--no-lists` | N'installe pas Mailman 3 (pas de listes de diffusion) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
 
 ### Serveur déjà utilisé
@@ -75,6 +76,15 @@ packaging/  unités systemd durcies
 - **meelu-agent** (root) installe uniquement les fichiers d'une liste fixe, écrit les clés DKIM et recharge les services après un `postfix check` / `doveconf -n` / `rspamadm configtest` / `nft -c` réussi.
 
 Le schéma interactif et les maquettes sont dans les artefacts du projet.
+
+## Listes de diffusion
+
+Mailman 3 Core tourne sans interface web propre (ni Postorius ni HyperKitty) : Meelu est son seul client, par l'API REST locale (127.0.0.1:8001, mot de passe aléatoire). Meelu garde la liste des listes dans sa base ; Postfix en déduit les adresses à remettre à Mailman en LMTP (la liste et ses adresses `-request`, `-owner`, `-bounces`, `-confirm`…). Mailman renvoie les messages par 127.0.0.1:25, où Rspamd les signe en DKIM.
+
+- **Types** : discussion (les abonnés écrivent, les autres sont modérés) ou annonce (tout est modéré sauf les expéditeurs autorisés).
+- **Inscription** : confirmation par e-mail par défaut ; validation par un modérateur possible. Les applications tierces abonnent par l'API avec double opt-in (`confirm: true`).
+- **DMARC** : le `From` des expéditeurs dont le domaine a une politique stricte est réécrit au nom de la liste, pour que les messages ne soient pas rejetés.
+- **Pas d'archives web**, conformément au périmètre de Meelu.
 
 ## Certificats
 
@@ -136,7 +146,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
 | 2. Validation sur vraie machine | Installation complète sur des VM Debian 12 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
 | 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
-| 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | À faire |
+| 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | Fait |
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié, filtres Sieve, quotas affichés | À faire |
 | 6. Supervision | Tableau de bord réel (trafic, spam, file d'attente), rapports DMARC et TLS-RPT, listes noires, alertes, journaux mail et bannissements fail2ban dans l'interface, WebAuthn, sauvegardes chiffrées et restauration | À faire |
 | 7. Distribution | Paquets `.deb` signés, dépôt APT, script `get.meelu.dev`, mises à jour, documentation OpenAPI | À faire |

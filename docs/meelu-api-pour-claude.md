@@ -31,11 +31,13 @@ Cette fiche s'adresse à un assistant (Claude ou autre) qui doit piloter un serv
 | `mailboxes:write` | créer, modifier (mot de passe, quota, suspension), supprimer une boîte |
 | `aliases:read` | lister et lire les alias |
 | `aliases:write` | créer, modifier, supprimer un alias ou un catch-all |
+| `lists:read` | lister les listes de diffusion, leurs abonnés, messages et demandes en attente |
+| `lists:write` | créer, modifier, supprimer une liste ; abonner, désabonner ; modérer |
 | `dns:read` | enregistrements attendus, vérification DNS, plan Cloudflare |
 | `dns:write` | appliquer le plan Cloudflare |
 | `stats:read` | état des services et compteurs |
 
-Les clés API ne peuvent jamais gérer les clés API, les paramètres du serveur, le jeton Cloudflare ni le journal d'audit : ces actions sont réservées aux administrateurs connectés.
+Les clés API ne peuvent jamais gérer les clés API, les paramètres du serveur, les certificats, le jeton Cloudflare ni le journal d'audit : ces actions sont réservées aux administrateurs connectés.
 
 ## Erreurs
 
@@ -54,6 +56,8 @@ Toutes les erreurs ont la forme :
 | 409 | `conflict` | adresse déjà utilisée (par une boîte ou un alias), domaine déjà présent |
 | 429 | — | limite de débit |
 | 502 | `cloudflare` | Cloudflare a refusé ou n'a pas répondu (message de Cloudflare inclus) |
+| 502 | `mailman` | Mailman 3 a refusé ou n'a pas répondu |
+| 503 | `lists_unavailable` | listes de diffusion non activées sur ce serveur (installé avec `--no-lists`) |
 
 ## Objets
 
@@ -79,6 +83,21 @@ interface Alias {
   destinations: string[];     // adresses locales ou externes
   active: boolean; catchAll: boolean; createdAt: number;
 }
+
+interface MailingList {
+  id: number; address: string; domain: string;
+  name: string; description: string;
+  kind: 'discussion' | 'announce';      // announce : seuls les allowedSenders publient sans modération
+  subscriptionPolicy: 'confirm' | 'confirm_then_moderate' | 'moderate' | 'open';
+  allowedSenders: string[];             // publient sans modération (de préférence non abonnés)
+  replyToList: boolean;                 // discussion : Reply-To vers la liste
+  members: number | null;               // null si Mailman n'a pas répondu
+  createdAt: number;
+}
+
+interface ListMember { email: string; name: string; role: 'member' | 'owner' | 'moderator' }
+interface HeldMessage { id: number; sender: string; subject: string; reason: string; date: string | null }
+interface PendingRequest { token: string; email: string; name: string; date: string | null }
 
 interface ExpectedRecord {
   type: 'MX' | 'TXT' | 'CNAME';
@@ -141,6 +160,27 @@ POST /mailboxes
 
 Encoder `{source}` dans l'URL (`encodeURIComponent`) : le catch-all `@exemple.fr` devient `%40exemple.fr`. De 1 à 50 destinations. Une adresse ne peut pas être à la fois une boîte et un alias.
 
+### Listes de diffusion
+
+| Méthode et chemin | Portée | Corps | Réponse |
+| --- | --- | --- | --- |
+| `GET /lists?domain=exemple.fr` | `lists:read` | | `200 MailingList[]` |
+| `POST /lists` | `lists:write` | `{ "address": "equipe@exemple.fr", "name": "Équipe", "kind": "discussion", "subscriptionPolicy": "confirm", "allowedSenders": [], "replyToList": false, "owners": ["lea@exemple.fr"] }` | `201 MailingList` |
+| `GET /lists/{address}` | `lists:read` | | `200 MailingList` |
+| `PATCH /lists/{address}` | `lists:write` | tout ou partie de `name, description, kind, subscriptionPolicy, allowedSenders, replyToList` | `200 MailingList` |
+| `DELETE /lists/{address}` | `lists:write` | | `204` (supprime aussi les abonnés) |
+| `GET /lists/{address}/members?role=member` | `lists:read` | | `200 ListMember[]` (`role` : `member`, `owner`, `moderator`) |
+| `POST /lists/{address}/members` | `lists:write` | `{ "email": "bob@ailleurs.fr", "name": "Bob", "role": "member", "confirm": false }` | `201` abonné, ou `202 { pending: true }` si `confirm` |
+| `DELETE /lists/{address}/members/{email}?role=member` | `lists:write` | | `204`, `404` si absent |
+| `GET /lists/{address}/held` | `lists:read` | | `200 HeldMessage[]` |
+| `POST /lists/{address}/held/{id}` | `lists:write` | `{ "action": "accept" \| "reject" \| "discard" }` | `204` |
+| `GET /lists/{address}/requests` | `lists:read` | | `200 PendingRequest[]` (inscriptions à valider) |
+| `POST /lists/{address}/requests/{token}` | `lists:write` | `{ "action": "accept" \| "reject" \| "discard" }` | `204` |
+
+Seuls les champs `name` et `address` sont obligatoires à la création ; par défaut une liste est de type discussion avec inscription confirmée par e-mail. L'adresse doit être sur un domaine géré et libre, ainsi que ses adresses de service (`-request`, `-owner`, `-bounces`, `-confirm`, `-join`, `-leave`, `-subscribe`, `-unsubscribe`) : sinon `409`. Un domaine qui porte des listes ne peut pas être supprimé.
+
+`confirm: true` sert aux formulaires d'inscription : Mailman envoie un lien de confirmation (double opt-in) et l'abonné n'apparaît qu'après avoir cliqué. Sans `confirm`, l'ajout est immédiat : ne le faire que si la personne a donné son accord. Pas d'archives web : Meelu n'offre pas de fonctions clientes. Le `From` des expéditeurs dont le domaine publie une politique DMARC stricte est réécrit au nom de la liste.
+
 ### DNS
 
 | Méthode et chemin | Portée | Réponse |
@@ -156,9 +196,9 @@ Les routes Cloudflare demandent qu'un administrateur ait connecté un jeton Clou
 
 | Méthode et chemin | Portée | Réponse |
 | --- | --- | --- |
-| `GET /system/status` | `stats:read` | `200 { hostname, mode, counts: { domains, mailboxes, aliases, apiKeys }, services, agentError? }` |
+| `GET /system/status` | `stats:read` | `200 { hostname, mode, counts: { domains, mailboxes, aliases, lists, apiKeys }, services, agentError? }` |
 
-`services` associe chaque service (`postfix`, `dovecot`, `rspamd`, `redis-server`, `nftables`, `fail2ban`) à son état systemd (`active`, `inactive`, `failed`…). Il vaut `null` si l'agent système est injoignable, avec la raison dans `agentError`.
+`services` associe chaque service (`postfix`, `dovecot`, `rspamd`, `redis-server`, `mailman3`, `nftables`, `fail2ban`) à son état systemd (`active`, `inactive`, `failed`…). Il vaut `null` si l'agent système est injoignable, avec la raison dans `agentError`.
 
 ## Scénarios
 
@@ -170,6 +210,8 @@ Les routes Cloudflare demandent qu'un administrateur ait connecté un jeton Clou
 4. Créer les boîtes et alias.
 
 **Créer un compte pour un nouvel employé** : vérifier que le domaine existe (`GET /domains/{name}`), générer un mot de passe, `POST /mailboxes`, communiquer l'adresse et le mot de passe à la personne par un canal sûr. En cas de `409`, l'adresse existe déjà comme boîte ou alias : proposer une variante plutôt que d'écraser.
+
+**Inscrire un visiteur à une lettre d'information depuis un site** : clé limitée à `lists:write` (et IP du site autorisée), `POST /lists/{address}/members` avec `confirm: true`. Une réponse `409` signifie déjà abonné : répondre au visiteur comme si l'inscription avait réussi, sans révéler qui est abonné.
 
 **Départ d'un employé** : `PATCH /mailboxes/{adresse}` avec `{ "active": false }`, puis éventuellement un alias de l'ancienne adresse vers un collègue. Ne supprimer la boîte qu'à la demande explicite de l'utilisateur.
 

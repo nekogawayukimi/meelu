@@ -62,6 +62,8 @@ run_case "port 25 tenu par un service systemd" "FIX: fix_stop haraka.service" 'P
 run_case "port 25 tenu par un conteneur" "FIX: fix_docker mx-1,mx-2" 'PORT_25=docker-proxy; HOLDER_25=docker:mx-1,mx-2'
 run_case "port 25 hors systemd : pas d'action" "arrêtez-le à la main" 'PORT_25=haraka'
 run_case "pare-feu : laisser tel quel proposé" "FIX: FIREWALL=none" 'OPEN_PORTS="22 25 443 3000"'
+run_case "Mailman 3 déjà configuré : repris" "Mailman 3 est déjà configuré" 'mkdir -p "$MEELU_ROOT/etc/mailman3"; echo "[mailman]" > "$MEELU_ROOT/etc/mailman3/mailman.cfg"'
+run_case "Mailman 3 déjà configuré par Meelu : rien" "^ADOPT=0$" 'mkdir -p "$MEELU_ROOT/etc/mailman3"; echo "# Configuré par Meelu" > "$MEELU_ROOT/etc/mailman3/mailman.cfg"'
 # Résolution non interactive.
 run_case "--replace applique tout" "RUN: fix_purge sendmail-bin" 'PKGS="sendmail-bin"; REPLACE=1; RESOLVE=1'
 run_case "--replace déplace l'interface" "WEB_PORT=8443 FIREWALL=nftables" 'PORT_443=nginx; REPLACE=1; RESOLVE=1'

@@ -38,9 +38,12 @@ smtp_tls_loglevel = 1
 # --- Domaines et boîtes virtuels, lus dans la base Meelu (lecture seule) ---
 # proxy: fait passer les requêtes par proxymap, hors chroot, seul processus à ouvrir la base.
 virtual_mailbox_domains = proxy:sqlite:/etc/postfix/meelu/domains.cf
-virtual_mailbox_maps = proxy:sqlite:/etc/postfix/meelu/mailboxes.cf
+virtual_mailbox_maps = proxy:sqlite:/etc/postfix/meelu/mailboxes.cf, proxy:sqlite:/etc/postfix/meelu/lists.cf
 virtual_alias_maps = proxy:sqlite:/etc/postfix/meelu/aliases.cf
 virtual_transport = lmtp:unix:private/dovecot-lmtp
+# Listes de diffusion : remises à Mailman 3 (LMTP local) ; « + » sert aux adresses de confirmation.
+transport_maps = proxy:sqlite:/etc/postfix/meelu/lists.cf
+recipient_delimiter = +
 smtpd_sender_login_maps = proxy:sqlite:/etc/postfix/meelu/sender-logins.cf
 
 # --- Authentification (activée uniquement sur 465/587, voir master.cf) ---
@@ -128,5 +131,6 @@ export function postfixMaps(dbPath: string): Record<string, string> {
     'mailboxes.cf': map("SELECT 1 FROM mail_mailboxes WHERE address = '%s' AND send_only = 0"),
     'aliases.cf': map("SELECT destinations FROM mail_aliases WHERE source = '%s'"),
     'sender-logins.cf': map("SELECT login FROM mail_sender_logins WHERE sender = '%s'"),
+    'lists.cf': map("SELECT 'lmtp:[127.0.0.1]:8024' FROM mail_list_addresses WHERE address = '%s'"),
   };
 }

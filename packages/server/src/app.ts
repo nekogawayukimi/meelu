@@ -16,6 +16,7 @@ import { mailRoutes } from './routes/mail.js';
 import { dnsRoutes, mtaStsPolicy } from './routes/dns.js';
 import { adminRoutes } from './routes/admin.js';
 import { certRoutes } from './routes/certs.js';
+import { listRoutes } from './routes/lists.js';
 import type { AcmeFactory } from './services/certs.js';
 import { now } from './db/index.js';
 import { HttpError } from './errors.js';
@@ -101,6 +102,7 @@ export function createApp(input: Omit<Ctx, 'lookup'> & { lookup?: Lookup }) {
   api.use(authenticate(ctx.db, ctx.cfg.mode));
   api.use('/auth', authRoutes(ctx));
   api.use(mailRoutes(ctx));
+  api.use(listRoutes(ctx));
   api.use(dnsRoutes(ctx));
   api.use(adminRoutes(ctx));
   api.use(certRoutes(ctx));

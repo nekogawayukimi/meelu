@@ -7,6 +7,7 @@ exports[`génération de configuration > produit les fichiers attendus 1`] = `
   "nftables/meelu.nft",
   "postfix/aliases.cf",
   "postfix/domains.cf",
+  "postfix/lists.cf",
   "postfix/mailboxes.cf",
   "postfix/main.cf",
   "postfix/master.cf",

@@ -11,6 +11,8 @@ export const SCOPES = [
   'mailboxes:write',
   'aliases:read',
   'aliases:write',
+  'lists:read',
+  'lists:write',
   'dns:read',
   'dns:write',
   'stats:read',
