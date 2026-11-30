@@ -13,7 +13,7 @@ SSH_PORT=22
 FROM_SOURCE=""
 ASSUME_YES=0
 CHECK_ONLY=0
-ADOPT_OK=0
+REPLACE=0
 FORCE=0
 FIREWALL=auto
 WEB_PORT=""
@@ -27,10 +27,11 @@ die()  { printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 # ------------------------------------------------------------------ état du système
 # Meelu peut s'installer sur un serveur qui n'est pas neuf. Avant toute modification,
 # on recense ce qui est déjà là et on classe chaque point :
-#   BLOQUANT : incompatible, l'installation s'arrête sauf --force ;
-#   REPRIS   : Meelu prend la main dessus (configuration sauvegardée puis remplacée),
-#              il faut l'accepter (--adopt ou confirmation) ;
+#   BLOQUANT : incompatible en l'état ;
+#   REPRIS   : Meelu peut prendre la main (configuration sauvegardée puis remplacée) ;
 #   INFO     : à savoir, sans action requise.
+# Chaque point porte si possible une action de remplacement (désinstaller, arrêter, écraser),
+# acceptée en bloc (--replace) ou une par une. Un point bloquant refusé arrête tout, sauf --force.
 # Les fonctions d'accès au système sont isolées pour pouvoir être simulées en test.
 
 pkg_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"; }
@@ -44,66 +45,101 @@ public_ports()  { ss -ltnH 2>/dev/null | awk '{print $4}' | grep -vE '^(127\.|\[
 nft_has_rules() { command -v nft >/dev/null && [[ -n "$(nft list ruleset 2>/dev/null | grep -v 'table inet meelu' | grep -E '^table')" ]]; }
 mem_mb()        { awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0; }
 
-BLOCK=(); ADOPT=(); INFO=(); STOP_UNITS=(); PURGE_PKGS=()
+BLOCK=(); BLOCK_FIXD=(); BLOCK_FIXC=()
+ADOPT=(); ADOPT_FIXD=(); ADOPT_FIXC=()
+INFO=()
+RUN_FIXES=()
+
+# add_block|add_adopt "message" ["action proposée" "commande interne"]
+add_block() { BLOCK+=("$1"); BLOCK_FIXD+=("${2:-}"); BLOCK_FIXC+=("${3:-}"); }
+add_adopt() { ADOPT+=("$1"); ADOPT_FIXD+=("${2:-}"); ADOPT_FIXC+=("${3:-}"); }
+
+# Unité systemd ou conteneur Docker derrière un port : « unit:nginx.service », « docker:mailcow-postfix-1 » ou vide.
+port_holder() {
+  local pid unit names
+  pid="$(ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n1)"
+  [[ -n "$pid" ]] || return 0
+  if [[ "$(port_owner "$1")" == docker-proxy ]] && command -v docker >/dev/null; then
+    names="$(docker ps --filter "publish=$1" --format '{{.Names}}' 2>/dev/null | paste -sd, -)"
+    [[ -n "$names" ]] && { echo "docker:$names"; return 0; }
+  fi
+  unit="$(ps -o unit= -p "$pid" 2>/dev/null | tr -d ' ')"
+  [[ -n "$unit" && "$unit" != -* && "$unit" != init.scope && "$unit" != *session-*.scope ]] && echo "unit:$unit"
+  return 0
+}
 
 detect_system() {
-  local p owner port web_port allowed
+  local p owner holder port web_port allowed unit
   web_port="${WEB_PORT:-$([[ "$MODE" == prod ]] && echo 443 || echo 8443)}"
 
-  # Suites mail complètes : deux gestionnaires sur la même machine se marchent dessus.
-  sys_file /etc/mailinabox.conf && BLOCK+=("Mail-in-a-Box est installé : Meelu ne peut pas cohabiter avec une autre suite mail.")
-  sys_file /etc/iredmail-release && BLOCK+=("iRedMail est installé : Meelu ne peut pas cohabiter avec une autre suite mail.")
-  sys_file /opt/mailcow-dockerized && BLOCK+=("mailcow est installé (/opt/mailcow-dockerized) : Meelu ne peut pas cohabiter avec une autre suite mail.")
+  # Suites mail complètes. On ne supprime jamais leurs données (boîtes, bases, volumes Docker) :
+  # on arrête leurs services pour libérer la place, leur configuration reste archivée.
+  sys_file /etc/mailinabox.conf && add_block "Mail-in-a-Box est installé." \
+    "arrêter et désactiver ses services (mailinabox, spampd, postgrey, opendkim, opendmarc) ; ses boîtes et son DNS (nsd) ne sont pas supprimés" "fix_miab"
+  sys_file /etc/iredmail-release && add_block "iRedMail est installé." \
+    "arrêter et désactiver ses services (iredapd, amavis, sogo) ; ses boîtes et sa base MariaDB ne sont pas supprimées" "fix_iredmail"
+  sys_file /opt/mailcow-dockerized && add_block "mailcow est installé (/opt/mailcow-dockerized)." \
+    "arrêter ses conteneurs (docker compose down, volumes de données conservés)" "fix_mailcow"
 
-  # Autres serveurs SMTP / IMAP.
+  # Autres serveurs SMTP / IMAP : désinstallables (leur configuration est dans la sauvegarde).
   for p in sendmail-bin opensmtpd courier-mta; do
-    pkg_installed "$p" && BLOCK+=("Le serveur SMTP $p est installé. Désinstallez-le avant Meelu.")
+    pkg_installed "$p" && add_block "Le serveur SMTP $p est installé." "le désinstaller" "fix_purge $p"
   done
   for p in courier-imap cyrus-imapd; do
-    pkg_installed "$p" && BLOCK+=("Le serveur IMAP $p est installé. Désinstallez-le avant Meelu.")
+    pkg_installed "$p" && add_block "Le serveur IMAP $p est installé." "le désinstaller" "fix_purge $p"
   done
   for p in exim4-daemon-light exim4-daemon-heavy; do
-    if pkg_installed "$p"; then
-      ADOPT+=("Exim est installé : il sera désinstallé et remplacé par Postfix (sa configuration est sauvegardée).")
-      PURGE_PKGS+=(exim4 exim4-base exim4-config "$p")
-    fi
+    pkg_installed "$p" && add_adopt "Exim est installé." "le désinstaller (Postfix le remplace)" "fix_purge exim4 exim4-base exim4-config $p"
   done
 
-  # Briques déjà présentes que Meelu reconfigure.
+  # Briques déjà présentes : Meelu écrase leur configuration (sauvegardée avant).
   if sys_file /etc/postfix/main.cf && ! sys_grep 'Généré par Meelu' /etc/postfix/main.cf; then
     if sys_grep '^\s*(virtual_|relayhost\s*=\s*\S|smtpd_milters|mydestination\s*=.*\$mydomain)' /etc/postfix/main.cf; then
-      ADOPT+=("Postfix est déjà configuré (domaines virtuels, relais ou filtres). Sa configuration sera sauvegardée puis remplacée ; les domaines et boîtes existants ne sont pas importés.")
+      add_adopt "Postfix est déjà configuré (domaines virtuels, relais ou filtres)." "écraser sa configuration ; les domaines et boîtes existants ne sont pas importés"
     else
       INFO+=("Postfix est déjà installé avec une configuration simple : Meelu la remplace (sauvegarde faite).")
     fi
   fi
   if sys_file /etc/dovecot/dovecot.conf && ! sys_file /etc/dovecot/conf.d/99-meelu.conf; then
-    ADOPT+=("Dovecot est déjà installé. Meelu ajoute sa configuration, qui prend le dessus sur l'authentification et le stockage existants ; les comptes existants ne sont pas importés.")
+    add_adopt "Dovecot est déjà installé." "écraser son authentification et son stockage ; les comptes existants ne sont pas importés"
   fi
   if sys_file /etc/rspamd/local.d/dkim_signing.conf && ! sys_grep 'Généré par Meelu' /etc/rspamd/local.d/dkim_signing.conf; then
-    ADOPT+=("Rspamd signe déjà en DKIM avec sa propre configuration : elle sera remplacée par celle de Meelu.")
+    add_adopt "Rspamd signe déjà en DKIM avec sa propre configuration." "écraser cette configuration"
   fi
   for p in opendkim opendmarc spamassassin spamd amavis amavisd-new postgrey policyd-spf; do
-    if unit_active "$p"; then
-      ADOPT+=("Le service $p tourne : il sera arrêté et désactivé (Rspamd assure ce rôle).")
-      STOP_UNITS+=("$p")
-    fi
+    unit_active "$p" && add_adopt "Le service $p tourne (Rspamd assure ce rôle)." "l'arrêter et le désactiver" "fix_stop $p"
   done
 
-  # Ports nécessaires.
+  # Ports nécessaires : on propose d'arrêter ce qui les occupe.
   for port in 25 465 587 993; do
     owner="$(port_owner "$port")"
-    case "$owner" in ''|master|dovecot|smtpd) ;; *) BLOCK+=("Le port $port est déjà utilisé par « $owner ».") ;; esac
+    case "$owner" in
+      ''|master|dovecot|smtpd) ;;
+      *)
+        holder="$(port_holder "$port")"
+        case "$holder" in
+          unit:*) add_block "Le port $port est utilisé par « $owner »." "arrêter et désactiver ${holder#unit:}" "fix_stop ${holder#unit:}" ;;
+          docker:*) add_block "Le port $port est utilisé par le conteneur ${holder#docker:}." "arrêter ce conteneur et couper son redémarrage automatique" "fix_docker ${holder#docker:}" ;;
+          *) add_block "Le port $port est utilisé par « $owner », hors systemd : arrêtez-le à la main." ;;
+        esac
+        ;;
+    esac
   done
   owner="$(port_owner "$web_port")"
   case "$owner" in
     ''|node|MainThread) ;;
-    *) BLOCK+=("Le port $web_port (interface Meelu) est utilisé par « $owner ». Choisissez-en un autre avec --web-port, par exemple 8443.") ;;
+    *)
+      if [[ -z "$WEB_PORT" && "$web_port" == 443 ]]; then
+        add_block "Le port 443 (interface Meelu) est utilisé par « $owner »." "placer l'interface Meelu sur le port 8443 et laisser « $owner » en place" "WEB_PORT=8443"
+      else
+        add_block "Le port $web_port (interface Meelu) est utilisé par « $owner ». Choisissez-en un autre avec --web-port."
+      fi
+      ;;
   esac
   if [[ "$MODE" == prod ]]; then
     owner="$(port_owner 80)"
-    [[ -n "$owner" && "$owner" != node ]] && INFO+=("Le port 80 est utilisé par « $owner » : les certificats devront être validés par DNS (Cloudflare) plutôt que par HTTP.")
-    [[ "$web_port" != 443 ]] && INFO+=("L'interface sera sur le port $web_port. La politique MTA-STS doit rester joignable en HTTPS sur 443 : servez https://mta-sts.<domaine>/.well-known/mta-sts.txt via votre serveur web existant (proxy vers Meelu).")
+    [[ -n "$owner" && "$owner" != node ]] && INFO+=("Le port 80 est utilisé par « $owner » : les certificats seront validés par DNS (Cloudflare) plutôt que par HTTP.")
+    [[ -n "$WEB_PORT" && "$WEB_PORT" != 443 ]] && INFO+=("L'interface sera sur le port $WEB_PORT. La politique MTA-STS doit rester joignable en HTTPS sur 443 : servez https://mta-sts.<domaine>/.well-known/mta-sts.txt via votre serveur web existant (proxy vers Meelu).")
   fi
 
   # Pare-feu.
@@ -116,12 +152,13 @@ detect_system() {
     fi
   fi
   if [[ "$FIREWALL" == nftables ]]; then
-    allowed=" 22 $SSH_PORT 25 465 587 993 $web_port $([[ "$MODE" == prod ]] && echo '80 443') "
+    allowed=" 22 $SSH_PORT 25 465 587 993 $web_port 8443 $([[ "$MODE" == prod ]] && echo '80 443') "
     local blocked=()
     for port in $(public_ports); do
       [[ "$allowed" == *" $port "* ]] || blocked+=("$port")
     done
-    ((${#blocked[@]})) && ADOPT+=("Le pare-feu de Meelu refuse par défaut : ces ports aujourd'hui ouverts seront bloqués : ${blocked[*]}. Utilisez --firewall none pour gérer le pare-feu vous-même.")
+    ((${#blocked[@]})) && add_adopt "Le pare-feu de Meelu refuse par défaut : ces ports aujourd'hui ouverts seront bloqués : ${blocked[*]}." \
+      "laisser le pare-feu tel quel (Meelu ne le gère pas, ouvrez vous-même les ports mail)" "FIREWALL=none"
     nft_has_rules && INFO+=("Des règles nftables/iptables existent déjà : elles sont conservées, la table « meelu » s'y ajoute.")
   fi
 
@@ -135,16 +172,100 @@ detect_system() {
 }
 
 print_report() {
-  local item
+  local i
   if ((${#BLOCK[@]} + ${#ADOPT[@]} + ${#INFO[@]} == 0)); then
     log "Système propre : rien à signaler."
     return
   fi
   log "État du système"
-  for item in "${BLOCK[@]}"; do printf '  \033[31mBLOQUANT\033[0m %s\n' "$item"; done
-  for item in "${ADOPT[@]}"; do printf '  \033[33mREPRIS  \033[0m %s\n' "$item"; done
-  for item in "${INFO[@]}"; do printf '  INFO     %s\n' "$item"; done
+  for i in "${!BLOCK[@]}"; do
+    printf '  \033[31mBLOQUANT\033[0m %s\n' "${BLOCK[$i]}"
+    [[ -n "${BLOCK_FIXD[$i]}" ]] && printf '           → proposé : %s\n' "${BLOCK_FIXD[$i]}"
+  done
+  for i in "${!ADOPT[@]}"; do
+    printf '  \033[33mREPRIS  \033[0m %s\n' "${ADOPT[$i]}"
+    [[ -n "${ADOPT_FIXD[$i]}" ]] && printf '           → proposé : %s\n' "${ADOPT_FIXD[$i]}"
+  done
+  for i in "${!INFO[@]}"; do printf '  INFO     %s\n' "${INFO[$i]}"; done
   echo
+}
+
+ask() { local a; read -r -p "$1 " a </dev/tty; [[ "$a" =~ ^[oOyY]$ ]]; }
+
+# Décide quoi faire de chaque conflit : tout remplacer (--replace ou « t »), choisir un par un (« u »), ou annuler.
+# Remplit RUN_FIXES avec les actions retenues ; s'arrête si un point bloquant reste sans solution (sauf --force).
+resolve_conflicts() {
+  local i choice mode=none unresolved=0
+  ((${#BLOCK[@]} + ${#ADOPT[@]})) || return 0
+  if [[ $REPLACE -eq 1 ]]; then
+    mode=all
+  elif [[ -t 0 && $ASSUME_YES -eq 0 ]]; then
+    echo "Meelu peut remplacer l'existant : il applique les actions proposées et écrase les configurations"
+    echo "(tout est sauvegardé avant dans /var/backups/meelu ; aucune boîte ni donnée n'est supprimée)."
+    read -r -p "[t] tout remplacer   [u] choisir un par un   [a] annuler : " choice </dev/tty
+    case "$choice" in t|T) mode=all ;; u|U) mode=one ;; *) exit 1 ;; esac
+  else
+    die "Des éléments existants doivent être remplacés (voir ci-dessus). Relancez avec --replace pour accepter les actions proposées, ou en interactif pour choisir."
+  fi
+
+  for i in "${!BLOCK[@]}"; do
+    if [[ -n "${BLOCK_FIXC[$i]}" ]] && { [[ $mode == all ]] || ask "BLOQUANT : ${BLOCK[$i]} → ${BLOCK_FIXD[$i]} ? [o/N]"; }; then
+      RUN_FIXES+=("${BLOCK_FIXC[$i]}")
+    else
+      unresolved=$((unresolved + 1))
+      warn "Non résolu : ${BLOCK[$i]}"
+    fi
+  done
+  for i in "${!ADOPT[@]}"; do
+    if [[ -n "${ADOPT_FIXC[$i]}" ]]; then
+      if [[ $mode == all ]] || ask "REPRIS : ${ADOPT[$i]} → ${ADOPT_FIXD[$i]} ? [o/N]"; then
+        RUN_FIXES+=("${ADOPT_FIXC[$i]}")
+      else
+        warn "Laissé en place : ${ADOPT[$i]}"
+      fi
+    elif [[ $mode == one ]] && ! ask "REPRIS : ${ADOPT[$i]} → ${ADOPT_FIXD[$i]} ? [o/N]"; then
+      die "Meelu ne peut pas s'installer sans ${ADOPT_FIXD[$i]%% ;*}."
+    fi
+  done
+  if ((unresolved)); then
+    [[ $FORCE -eq 1 ]] || die "$unresolved point(s) bloquant(s) non résolu(s). Corrigez-les, ou relancez avec --force si vous savez ce que vous faites."
+    warn "--force : installation malgré les conflits. Les services concernés risquent de ne pas démarrer."
+  fi
+  # Les choix de configuration (port, pare-feu) s'appliquent tout de suite : ils changent la suite de l'installation.
+  for i in "${!RUN_FIXES[@]}"; do
+    case "${RUN_FIXES[$i]}" in WEB_PORT=8443) WEB_PORT=8443 ;; FIREWALL=none) FIREWALL=none ;; esac
+  done
+  return 0
+}
+
+# --- Actions de remplacement (après la sauvegarde, avant l'installation des paquets) -----------
+fix_purge()   { log "Désinstallation : $*"; apt-get purge -y -qq "$@" >/dev/null; }
+fix_stop()    { log "Arrêt et désactivation : $1"; systemctl disable -q --now "$1"; }
+fix_docker()  { local c; for c in ${1//,/ }; do log "Arrêt du conteneur $c"; docker update -q --restart=no "$c" >/dev/null; docker stop "$c" >/dev/null; done; }
+fix_mailcow() { log "Arrêt de mailcow (volumes conservés)"; (cd /opt/mailcow-dockerized && docker compose down); }
+fix_miab() {
+  local u
+  for u in mailinabox spampd postgrey opendkim opendmarc; do systemctl disable -q --now "$u" 2>/dev/null || true; done
+  mv /etc/mailinabox.conf /etc/mailinabox.conf.meelu-desactive
+  log "Mail-in-a-Box désactivé (réversible : renommez /etc/mailinabox.conf.meelu-desactive et réactivez ses services)"
+}
+fix_iredmail() {
+  local u
+  for u in iredapd amavis sogo; do systemctl disable -q --now "$u" 2>/dev/null || true; done
+  mv /etc/iredmail-release /etc/iredmail-release.meelu-desactive
+  log "iRedMail désactivé (sa base MariaDB et ses boîtes sont conservées)"
+}
+run_fixes() {
+  local f
+  for f in "${RUN_FIXES[@]}"; do
+    case "$f" in
+      WEB_PORT=*|FIREWALL=*) ;;
+      fix_purge\ *|fix_stop\ *|fix_docker\ *|fix_mailcow|fix_miab|fix_iredmail)
+        # shellcheck disable=SC2086 # mots internes, construits par detect_system
+        $f || warn "Échec de : $f" ;;
+      *) die "Action inconnue : $f" ;;
+    esac
+  done
 }
 
 # Sauvegarde de tout ce que Meelu peut modifier, avant la moindre écriture.
@@ -172,8 +293,10 @@ Usage : install.sh [options]
   --web-port PORT         Port de l'interface (défaut : 443 en prod, 8443 en local)
   --firewall MODE         auto (défaut), nftables ou none (vous gérez le pare-feu)
   --check                 Analyser le système et afficher le rapport, sans rien modifier
-  --adopt                 Accepter que Meelu reprenne les services mail déjà configurés
-  --force                 Continuer malgré des conflits bloquants (déconseillé)
+  --replace               Remplacer l'existant sans questions : appliquer toutes les actions proposées
+                          (désinstaller/arrêter l'autre serveur mail, écraser les configurations)
+  --adopt                 Ancien nom de --replace
+  --force                 Continuer malgré des conflits bloquants non résolus (déconseillé)
   --from-source DIR       Installer depuis un dépôt Meelu local (développement)
   -y, --yes               Ne pas demander de confirmation
 USAGE
@@ -192,7 +315,7 @@ while [[ $# -gt 0 ]]; do
     --web-port) WEB_PORT="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
     --check) CHECK_ONLY=1; shift ;;
-    --adopt) ADOPT_OK=1; shift ;;
+    --replace|--adopt) REPLACE=1; shift ;;
     --force) FORCE=1; shift ;;
     -y|--yes) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -235,18 +358,7 @@ if [[ $CHECK_ONLY -eq 1 ]]; then
   ((${#BLOCK[@]})) && exit 2
   exit 0
 fi
-if ((${#BLOCK[@]})); then
-  [[ $FORCE -eq 1 ]] || die "Conflits bloquants ci-dessus : corrigez-les, ou relancez avec --force si vous savez ce que vous faites."
-  warn "--force : installation malgré les conflits. Les services concernés risquent de ne pas démarrer."
-fi
-if ((${#ADOPT[@]})) && [[ $ADOPT_OK -eq 0 ]]; then
-  if [[ -t 0 && $ASSUME_YES -eq 0 ]]; then
-    read -r -p "Meelu va reprendre les éléments marqués REPRIS (sauvegarde faite avant). Tapez « reprendre » pour continuer : " ok
-    [[ "$ok" == reprendre ]] || exit 1
-  else
-    die "Des services déjà configurés seraient repris (voir REPRIS ci-dessus). Relancez avec --adopt pour l'accepter."
-  fi
-fi
+resolve_conflicts
 
 log "Installation de Meelu en mode $MODE pour $HOSTNAME_FQDN (pare-feu : $FIREWALL)"
 if [[ $ASSUME_YES -eq 0 && -t 0 ]]; then
@@ -254,6 +366,7 @@ if [[ $ASSUME_YES -eq 0 && -t 0 ]]; then
   [[ "$ok" =~ ^[oOyY]$ ]] || exit 1
 fi
 backup_existing
+run_fixes
 
 # ------------------------------------------------------------------ paquets
 log "Paquets système"
@@ -266,11 +379,6 @@ apt-get install -y -qq --no-install-recommends \
   dovecot-core dovecot-imapd dovecot-lmtpd dovecot-sqlite dovecot-sieve \
   rspamd redis-server fail2ban $([[ "$FIREWALL" == nftables ]] && echo nftables) \
   sqlite3 openssl ca-certificates curl xz-utils >/dev/null
-if ((${#PURGE_PKGS[@]})); then apt-get purge -y -qq "${PURGE_PKGS[@]}" >/dev/null 2>&1 || true; fi
-for unit in "${STOP_UNITS[@]}"; do
-  log "Arrêt de $unit (remplacé par Rspamd)"
-  systemctl disable -q --now "$unit" || true
-done
 
 # ------------------------------------------------------------------ comptes et dossiers
 log "Comptes système et dossiers"

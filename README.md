@@ -26,15 +26,31 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--web-port` | Port de l'interface (défaut 443 en production, 8443 en local) |
 | `--firewall auto\|nftables\|none` | `none` si vous gérez vous-même le pare-feu (`auto` choisit `none` quand ufw ou firewalld est actif) |
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
-| `--adopt` | Accepte que Meelu reprenne les services mail déjà configurés |
+| `--replace` | Applique sans question toutes les actions de remplacement proposées (alias : `--adopt`) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
 
 ### Serveur déjà utilisé
 
 Meelu peut s'installer sur une machine qui n'est pas neuve. Avant toute modification, l'installeur analyse le système (`--check` pour ne faire que ça) et classe ce qu'il trouve :
 
-- **BLOQUANT** : incompatible, l'installation s'arrête. Autre suite mail (Mail-in-a-Box, iRedMail, mailcow), autre serveur SMTP ou IMAP (Sendmail, OpenSMTPD, Courier, Cyrus), port 25/465/587/993 ou port de l'interface déjà pris par un autre programme (`--web-port` règle ce dernier cas).
-- **REPRIS** : Meelu prend la main, après accord (`--adopt` ou confirmation tapée). Exim (désinstallé), Postfix ou Dovecot déjà configurés (configuration remplacée, comptes existants non importés), OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey (arrêtés, Rspamd les remplace), ports ouverts qui seraient bloqués par le pare-feu de Meelu.
+- **BLOQUANT** : empêche Meelu de fonctionner tel quel. Autre suite mail (Mail-in-a-Box, iRedMail, mailcow), autre serveur SMTP ou IMAP (Sendmail, OpenSMTPD, Courier, Cyrus), port 25/465/587/993 ou port de l'interface déjà pris par un autre programme.
+- **REPRIS** : Meelu peut prendre la main. Exim, Postfix ou Dovecot déjà configurés, OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey, ports ouverts qui seraient bloqués par le pare-feu de Meelu.
+
+Pour chaque point, l'installeur indique l'action qu'il propose. En interactif, il demande : **tout remplacer**, **choisir un par un** ou **annuler**. En non interactif, `--replace` accepte toutes les actions ; sans lui, l'installation s'arrête.
+
+| Trouvé | Action proposée |
+| --- | --- |
+| Mail-in-a-Box | arrêt et désactivation de ses services, désactivation de sa configuration (données conservées) |
+| iRedMail | arrêt et désactivation d'iredapd, Amavis et SOGo (données conservées) |
+| mailcow | `docker compose down` (volumes conservés) |
+| Sendmail, OpenSMTPD, Courier, Cyrus, Exim | désinstallation du paquet |
+| Postfix, Dovecot, Rspamd déjà configurés | configuration écrasée ; domaines et comptes existants non importés |
+| OpenDKIM, OpenDMARC, SpamAssassin, Amavis, Postgrey | arrêt et désactivation (Rspamd les remplace) |
+| Port mail pris par un service systemd ou un conteneur | arrêt et désactivation du service, ou arrêt du conteneur sans redémarrage automatique |
+| Port 443 pris (nginx, Apache…) | interface Meelu placée sur le port 8443, le serveur web reste en place |
+| Ports ouverts que le pare-feu Meelu bloquerait | pare-feu laissé tel quel (à vous d'ouvrir les ports mail) |
+
+Un programme qui tient un port mail hors de systemd et de Docker doit être arrêté à la main. Un point bloquant refusé arrête l'installation, sauf avec `--force`. Aucune boîte ni donnée de messagerie n'est supprimée.
 - **INFO** : pare-feu ufw/firewalld conservé, Node.js système laissé intact, Redis partagé, port 80 occupé (validation des certificats par DNS), messages déjà présents non importés.
 
 Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configuration du pare-feu, de fail2ban, d'Exim et d'OpenDKIM sont archivés dans `/var/backups/meelu/avant-meelu-<date>.tar.gz`. Chaque fichier remplacé pour la première fois est aussi conservé à côté, avec le suffixe `.meelu-orig`.
@@ -105,7 +121,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | Étape | Contenu | État |
 | --- | --- | --- |
 | 1. Fondations | Base, API REST, admin (Argon2id, TOTP), domaines, boîtes, alias, clés API, DKIM double clé, DNS + Cloudflare, agent root, configuration Postfix / Dovecot 2.3 / Rspamd / nftables, interface React, installeur | Fait |
-| 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--adopt`, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
+| 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
 | 2. Validation sur vraie machine | Installation complète sur des VM Debian 12 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
 | 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | À faire |
 | 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | À faire |
