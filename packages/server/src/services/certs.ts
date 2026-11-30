@@ -11,6 +11,7 @@ import { expectedRecords } from '../dns/records.js';
 import { listDkimKeys } from './dkim.js';
 import { TLS_DIR } from '../configgen/postfix.js';
 import { dnsPolicy } from '../routes/dns.js';
+import { uiHostname } from './apply.js';
 
 /**
  * Server certificate: one certificate for the mail host name plus mta-sts.<domain> for every
@@ -171,7 +172,10 @@ function zoneOf(zones: CfZone[], name: string): CfZone | undefined {
 
 export function wantedNames(ctx: Ctx): string[] {
   const domains = ctx.db.prepare('SELECT name FROM domains WHERE active = 1 ORDER BY name').all() as { name: string }[];
-  return [ctx.cfg.hostname.toLowerCase(), ...domains.map((d) => `mta-sts.${d.name}`)];
+  const host = ctx.cfg.hostname.toLowerCase();
+  // Behind nginx, the interface may live on its own (sub-)domain, covered by the same certificate.
+  const ui = ctx.cfg.proxy === 'nginx' ? uiHostname(ctx.db, ctx.cfg).toLowerCase() : host;
+  return [...new Set([host, ui, ...domains.map((d) => `mta-sts.${d.name}`)])];
 }
 
 /**
@@ -208,7 +212,8 @@ export async function planCertificate(ctx: Ctx): Promise<CertPlan> {
     const dnsOk = !!zoneOf(zones, name);
     let httpOk = false;
     if (httpReady) {
-      if (name === host) httpOk = true;
+      // The host name and the interface domain are expected to point here (A/AAAA or CNAME).
+      if (name === host || (ctx.cfg.proxy === 'nginx' && name === uiHostname(ctx.db, ctx.cfg).toLowerCase())) httpOk = true;
       else {
         const cname: string[] = await ctx.lookup('CNAME', name).catch(() => []);
         httpOk = cname.some((c) => c.toLowerCase().replace(/\.$/, '') === host);
@@ -344,7 +349,7 @@ export async function installCertificate(ctx: Ctx, fullchain: string, keyPem: st
   const r = await ctx.agent.call({ action: 'install-cert', host: ctx.cfg.hostname, fullchain, key: keyPem });
   steps.push(r.ok ? { step: 'Installation du certificat', ok: true } : { step: 'Installation du certificat', ok: false, error: r.error });
   if (!r.ok) return steps;
-  for (const service of ['postfix', 'dovecot'] as const) {
+  for (const service of ctx.cfg.proxy === 'nginx' ? (['postfix', 'dovecot', 'nginx'] as const) : (['postfix', 'dovecot'] as const)) {
     const s = await ctx.agent.call({ action: 'reload', service });
     steps.push(s.ok ? { step: `Rechargement ${service}`, ok: true } : { step: `Rechargement ${service}`, ok: false, error: s.error });
   }

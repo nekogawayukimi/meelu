@@ -3,6 +3,7 @@ import { postfixMain, postfixMaster, postfixMaps, relayPassword } from './postfi
 import { dovecotConf, dovecotSql } from './dovecot.js';
 import { rspamdDkim } from './rspamd.js';
 import { nftables } from './nftables.js';
+import { nginxVhost } from './nginx.js';
 
 export interface DkimFile {
   domain: string;
@@ -25,6 +26,18 @@ export interface GenInput {
   dovecotVersion?: '2.3' | '2.4';
   /** Credentials for the outbound relay, when it requires authentication. */
   relayAuth?: { user: string; password: string } | undefined;
+  /** nginx vhost publishing the interface and the MTA-STS policies. */
+  proxy?: ProxyInput | undefined;
+}
+
+export interface ProxyInput {
+  /** Domain or sub-domain of the interface (e.g. admin.example.org). */
+  uiHostname: string;
+  /** mta-sts.<domain> for each active domain. */
+  mtaStsHosts: string[];
+  /** Meelu's local HTTP port, and its local port for Let's Encrypt HTTP-01 answers. */
+  upstreamPort: number;
+  acmePort?: number | undefined;
 }
 
 /**
@@ -43,6 +56,7 @@ export function generateAll(i: GenInput): Record<string, string> {
     'rspamd/dkim_signing.conf': rspamdDkim(i.dkim),
     'rspamd/arc.conf': rspamdDkim(i.dkim),
     'nftables/meelu.nft': nftables(i),
+    ...(i.proxy ? { 'nginx/meelu.conf': nginxVhost(i) } : {}),
   };
 }
 

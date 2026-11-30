@@ -28,7 +28,8 @@ const ctx: Ctx = {
 const app = createApp(ctx);
 setInterval(() => purgeExpiredSessions(db), 10 * 60 * 1000).unref();
 
-const tls = cfg.tlsCertPath && cfg.tlsKeyPath;
+// Behind the local nginx, Meelu speaks plain HTTP on 127.0.0.1 and nginx terminates TLS.
+const tls = cfg.proxy !== 'nginx' && cfg.tlsCertPath && cfg.tlsKeyPath;
 if (tls) https = createServer({ cert: readFileSync(cfg.tlsCertPath!), key: readFileSync(cfg.tlsKeyPath!), minVersion: 'TLSv1.2' }, app);
 (https ?? app).listen(cfg.listenPort, cfg.listenHost, () => {
   console.log(`Meelu écoute sur ${tls ? 'https' : 'http'}://${cfg.listenHost}:${cfg.listenPort} (mode ${cfg.mode}, ${cfg.hostname})`);
@@ -39,6 +40,7 @@ if (cfg.acmeHttpPort) {
     console.log(`Validation Let's Encrypt et redirection HTTPS sur le port ${cfg.acmeHttpPort}`);
   });
 }
+if (cfg.proxy === 'nginx' && cfg.tlsCertPath) startRenewalTimer(ctx);
 if (tls) {
   startRenewalTimer(ctx);
   // Also picks up a certificate installed by another process (meelu cert renew).

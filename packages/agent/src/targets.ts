@@ -23,6 +23,7 @@ export const TARGETS: Record<string, Target> = {
   'dovecot/meelu-sql.conf.ext': { path: '/etc/dovecot/meelu-sql.conf.ext', owner: 'root', group: 'dovecot', mode: 0o640 },
   'rspamd/dkim_signing.conf': { path: '/etc/rspamd/local.d/dkim_signing.conf', owner: 'root', group: '_rspamd', mode: 0o640 },
   'rspamd/arc.conf': { path: '/etc/rspamd/local.d/arc.conf', owner: 'root', group: '_rspamd', mode: 0o640 },
+  'nginx/meelu.conf': { path: '/etc/nginx/conf.d/meelu.conf', owner: 'root', group: 'root', mode: 0o644 },
   'nftables/meelu.nft': { path: '/etc/nftables.d/meelu.nft', owner: 'root', group: 'root', mode: 0o600 },
 };
 
@@ -38,6 +39,7 @@ export const SERVICES = {
   postfix: { check: ['postfix', 'check'], reload: ['systemctl', 'reload', 'postfix'] },
   dovecot: { check: ['doveconf', '-n'], reload: ['systemctl', 'reload', 'dovecot'] },
   rspamd: { check: ['rspamadm', 'configtest'], reload: ['systemctl', 'reload', 'rspamd'] },
+  nginx: { check: ['nginx', '-t'], reload: ['systemctl', 'reload', 'nginx'] },
   nftables: { check: ['nft', '-c', '-f', '/etc/nftables.d/meelu.nft'], reload: ['nft', '-f', '/etc/nftables.d/meelu.nft'] },
 } as const;
 

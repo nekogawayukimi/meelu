@@ -9,7 +9,9 @@ import { getSetting, setSetting, getMode } from '../settings.js';
 import { now } from '../db/index.js';
 import { notFound } from '../errors.js';
 import { stats } from '../services/mail.js';
-import { applyMailConfig, settingsList } from '../services/apply.js';
+import { applyMailConfig, settingsList, uiHostname } from '../services/apply.js';
+import { renewIfNeeded } from '../services/certs.js';
+import { DomainName } from '../validation.js';
 
 export function adminRoutes(ctx: Ctx): Router {
   const { db } = ctx;
@@ -59,6 +61,8 @@ export function adminRoutes(ctx: Ctx): Router {
     dmarcPolicy: getSetting(db, 'dmarc_policy') ?? 'quarantine',
     relayHost: getSetting(db, 'relay_host') ?? null,
     relayUser: getSetting(db, 'relay_user') ?? null,
+    proxy: ctx.cfg.proxy,
+    uiHostname: uiHostname(db, ctx.cfg),
     relayPasswordSet: !!getSetting(db, 'relay_password'),
     firewall: getSetting(db, 'firewall') === 'none' ? 'none' : 'nftables',
   });
@@ -82,6 +86,7 @@ export function adminRoutes(ctx: Ctx): Router {
           relayHost: z.string().regex(/^\[[A-Za-z0-9.-]+\]:\d{1,5}$/, 'Format attendu : [hôte]:port').nullable().optional(),
           relayUser: z.string().trim().max(200).regex(/^\S+$/, 'Identifiant sans espace').nullable().optional(),
           relayPassword: z.string().min(1).max(500).regex(/^[^\r\n]+$/, 'Mot de passe sur une seule ligne').nullable().optional(),
+          uiHostname: DomainName.nullable().optional(),
           /** Required when switching mode, to avoid accidental switches. */
           confirmHostname: z.string().optional(),
         })
@@ -115,10 +120,16 @@ export function adminRoutes(ctx: Ctx): Router {
         if (b.relayPassword) setSetting(db, 'relay_password', ctx.box.seal(b.relayPassword));
         else db.prepare("DELETE FROM settings WHERE key = 'relay_password'").run();
       }
+      if (b.uiHostname !== undefined) {
+        if (b.uiHostname && b.uiHostname !== ctx.cfg.hostname) setSetting(db, 'ui_hostname', b.uiHostname);
+        else db.prepare("DELETE FROM settings WHERE key = 'ui_hostname'").run();
+      }
       const after = readSettings();
       audit(db, actorOf(req), 'settings.updated', Object.keys(b).filter((k) => k !== 'confirmHostname').join(','));
-      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'relayUser', 'relayPassword', 'firewall'].some((k) => k in b);
+      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'relayUser', 'relayPassword', 'firewall', 'uiHostname'].some((k) => k in b);
       const applied = needsApply ? await applyMailConfig(db, ctx.cfg, ctx.box, ctx.agent) : undefined;
+      // A new interface domain must enter the certificate: checked now, in the background.
+      if (b.uiHostname !== undefined && ctx.cfg.proxy === 'nginx') void renewIfNeeded(ctx, { actor: actorOf(req) }).catch(() => undefined);
       res.json({ settings: after, applied });
     }),
   );

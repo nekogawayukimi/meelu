@@ -13,7 +13,7 @@ export type AgentRequest =
   | { action: 'write-dkim-key'; domain: string; selector: string; pem: string }
   | { action: 'install-cert'; host: string; fullchain: string; key: string }
   | { action: 'remove-dkim-key'; domain: string; selector: string }
-  | { action: 'reload'; service: 'postfix' | 'dovecot' | 'rspamd' | 'nftables' };
+  | { action: 'reload'; service: 'postfix' | 'dovecot' | 'rspamd' | 'nftables' | 'nginx' };
 
 export type AgentResponse = { ok: true; data?: unknown } | { ok: false; error: string };
 

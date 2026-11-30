@@ -21,6 +21,8 @@ REPLACE=0
 FORCE=0
 FIREWALL=auto
 WEB_PORT=""
+PROXY=auto
+UI_DOMAIN=""
 PREFIX=/opt/meelu
 NODE_VERSION=22.23.0
 
@@ -133,11 +135,22 @@ detect_system() {
         ;;
     esac
   done
-  owner="$(port_owner "$web_port")"
+  # Interface publiée par nginx : il lui faut 80 et 443, libres ou déjà à lui.
+  if [[ "$PROXY" == nginx ]]; then
+    for port in 80 443; do
+      owner="$(port_owner "$port")"
+      [[ -z "$owner" || "$owner" == nginx ]] || add_block "Le port $port est utilisé par « $owner » : nginx ne pourra pas publier l'interface. Libérez-le ou utilisez --proxy none."
+    done
+    web_port=""
+  fi
+  owner=""
+  if [[ -n "$web_port" ]]; then owner="$(port_owner "$web_port")"; fi
   case "$owner" in
     ''|node|MainThread) ;;
     *)
-      if [[ -z "$WEB_PORT" && "$web_port" == 443 ]]; then
+      if [[ -z "$WEB_PORT" && "$web_port" == 443 && "$owner" == nginx && "$PROXY" != none ]]; then
+        add_block "Le port 443 est utilisé par nginx." "publier l'interface Meelu par un vhost nginx (${UI_DOMAIN:-$HOSTNAME_FQDN}), nginx et ses sites restent en place" "PROXY=nginx"
+      elif [[ -z "$WEB_PORT" && "$web_port" == 443 ]]; then
         add_block "Le port 443 (interface Meelu) est utilisé par « $owner »." "placer l'interface Meelu sur le port 8443 et laisser « $owner » en place" "WEB_PORT=8443"
       else
         add_block "Le port $web_port (interface Meelu) est utilisé par « $owner ». Choisissez-en un autre avec --web-port."
@@ -146,7 +159,9 @@ detect_system() {
   esac
   if [[ "$MODE" == prod ]]; then
     owner="$(port_owner 80)"
-    [[ -n "$owner" && "$owner" != node ]] && INFO+=("Le port 80 est utilisé par « $owner » : les certificats seront validés par DNS (Cloudflare) plutôt que par HTTP.")
+    if [[ -n "$owner" && "$owner" != node && "$owner" != nginx ]] || [[ "$owner" == nginx && "$PROXY" == none ]]; then
+      INFO+=("Le port 80 est utilisé par « $owner » : les certificats seront validés par DNS (Cloudflare) plutôt que par HTTP.")
+    fi
     [[ -n "$WEB_PORT" && "$WEB_PORT" != 443 ]] && INFO+=("L'interface sera sur le port $WEB_PORT. La politique MTA-STS doit rester joignable en HTTPS sur 443 : servez https://mta-sts.<domaine>/.well-known/mta-sts.txt via votre serveur web existant (proxy vers Meelu).")
   fi
 
@@ -241,7 +256,7 @@ resolve_conflicts() {
   fi
   # Les choix de configuration (port, pare-feu) s'appliquent tout de suite : ils changent la suite de l'installation.
   for i in "${!RUN_FIXES[@]}"; do
-    case "${RUN_FIXES[$i]}" in WEB_PORT=8443) WEB_PORT=8443 ;; FIREWALL=none) FIREWALL=none ;; esac
+    case "${RUN_FIXES[$i]}" in WEB_PORT=8443) WEB_PORT=8443 ;; FIREWALL=none) FIREWALL=none ;; PROXY=nginx) PROXY=nginx ;; esac
   done
   return 0
 }
@@ -267,7 +282,7 @@ run_fixes() {
   local f
   for f in "${RUN_FIXES[@]}"; do
     case "$f" in
-      WEB_PORT=*|FIREWALL=*) ;;
+      WEB_PORT=*|FIREWALL=*|PROXY=*) ;;
       fix_purge\ *|fix_stop\ *|fix_docker\ *|fix_mailcow|fix_miab|fix_iredmail)
         # shellcheck disable=SC2086 # mots internes, construits par detect_system
         $f || warn "Échec de : $f" ;;
@@ -298,6 +313,8 @@ Usage : install.sh [options]
   --hostname FQDN         Nom d'hôte du serveur mail (ex. mail.exemple.fr)
   --lan CIDR[,CIDR]       Réseaux autorisés en mode local (ex. 192.168.1.0/24)
   --ssh-port PORT         Port SSH à garder ouvert dans le pare-feu (défaut : 22)
+  --ui-domain DOMAINE     Domaine ou sous-domaine de l'interface, publié par un vhost nginx
+  --proxy MODE            auto (défaut), nginx ou none
   --web-port PORT         Port de l'interface (défaut : 443 en prod, 8443 en local)
   --firewall MODE         auto (défaut), nftables ou none (vous gérez le pare-feu)
   --check                 Analyser le système et afficher le rapport, sans rien modifier
@@ -324,6 +341,8 @@ while [[ $# -gt 0 ]]; do
     --from-source) FROM_SOURCE="$(cd "$2" && pwd)"; shift 2 ;;
     --version) RELEASE="$2"; shift 2 ;;
     --web-port) WEB_PORT="$2"; shift 2 ;;
+    --ui-domain) UI_DOMAIN="$2"; shift 2 ;;
+    --proxy) PROXY="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
     --no-lists) LISTS=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
@@ -343,6 +362,10 @@ done
 [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] || die "Port SSH invalide."
 [[ -z "$LAN" || "$LAN" =~ ^[0-9a-fA-F:./,]+$ ]] || die "--lan : liste de réseaux CIDR séparés par des virgules."
 [[ -z "$WEB_PORT" || "$WEB_PORT" =~ ^[0-9]{1,5}$ ]] || die "--web-port invalide."
+[[ "$PROXY" =~ ^(auto|nginx|none)$ ]] || die "--proxy doit valoir auto, nginx ou none."
+[[ -z "$UI_DOMAIN" || "$UI_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "--ui-domain : nom de domaine invalide."
+# Un domaine d'interface demande nginx ; nginx déjà installé est réutilisé.
+if [[ -n "$UI_DOMAIN" && "$PROXY" == auto ]]; then PROXY=nginx; fi
 [[ "$FIREWALL" =~ ^(auto|nftables|none)$ ]] || die "--firewall doit valoir auto, nftables ou none."
 
 . /etc/os-release
@@ -389,7 +412,7 @@ apt-get install -y -qq --no-install-recommends \
   postfix postfix-sqlite \
   dovecot-core dovecot-imapd dovecot-lmtpd dovecot-sqlite dovecot-sieve \
   rspamd redis-server fail2ban $([[ "$FIREWALL" == nftables ]] && echo nftables) \
-  $([[ $LISTS -eq 1 ]] && echo mailman3) \
+  $([[ $LISTS -eq 1 ]] && echo mailman3) $([[ "$PROXY" == nginx ]] && echo nginx) \
   sqlite3 openssl ca-certificates curl xz-utils >/dev/null
 
 # ------------------------------------------------------------------ comptes et dossiers
@@ -468,7 +491,10 @@ WRAP
 chmod 0755 /usr/local/bin/meelu
 
 # ------------------------------------------------------------------ configuration Meelu
-if [[ "$MODE" == prod ]]; then LISTEN_HOST="0.0.0.0"; LISTEN_PORT="${WEB_PORT:-443}"; else LISTEN_HOST="127.0.0.1"; LISTEN_PORT="${WEB_PORT:-8443}"; fi
+if [[ "$PROXY" == nginx ]]; then
+  # nginx publie l'interface ; Meelu n'écoute qu'en local (8443, et 8080 pour Let's Encrypt).
+  LISTEN_HOST="127.0.0.1"; LISTEN_PORT=8443
+elif [[ "$MODE" == prod ]]; then LISTEN_HOST="0.0.0.0"; LISTEN_PORT="${WEB_PORT:-443}"; else LISTEN_HOST="127.0.0.1"; LISTEN_PORT="${WEB_PORT:-8443}"; fi
 CERT_DIR="/etc/meelu/tls/$HOSTNAME_FQDN"
 if [[ ! -f /etc/meelu/meelu.json ]]; then
   cat > /etc/meelu/meelu.json <<JSON
@@ -489,9 +515,17 @@ JSON
   chown root:meelu /etc/meelu/meelu.json
   chmod 0640 /etc/meelu/meelu.json
 fi
+# Derrière nginx : réglages du proxy, y compris sur une installation existante.
+if [[ "$PROXY" == nginx ]]; then
+  "$NODE_DIR/bin/node" -e '
+    const f = "/etc/meelu/meelu.json", fs = require("fs"), c = JSON.parse(fs.readFileSync(f, "utf8"));
+    Object.assign(c, { proxy: "nginx", listenHost: "127.0.0.1", listenPort: 8443 });
+    if (process.argv[1] === "prod") c.acmeHttpPort = 8080;
+    fs.writeFileSync(f, JSON.stringify(c, null, 2) + "\n");' "$MODE"
+fi
 # Port 80 : Meelu y répond aux validations Let's Encrypt (HTTP-01) et redirige vers HTTPS.
-# S'il est déjà pris (nginx, Apache…), les certificats passent par Cloudflare (DNS-01).
-if [[ "$MODE" == prod ]]; then
+# S'il est déjà pris (Apache…), les certificats passent par Cloudflare (DNS-01).
+if [[ "$MODE" == prod && "$PROXY" != nginx ]]; then
   owner80="$(port_owner 80)"
   if [[ -z "$owner80" || "$owner80" == node ]]; then
     "$NODE_DIR/bin/node" -e '
@@ -561,7 +595,7 @@ if [[ ! -f "$CERT_DIR/fullchain.pem" ]]; then
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$HOSTNAME_FQDN" \
     -keyout "$CERT_DIR/privkey.pem" -out "$CERT_DIR/req.csr" 2>/dev/null
   openssl x509 -req -in "$CERT_DIR/req.csr" -CA "$CA/ca.pem" -CAkey "$CA/ca.key" -CAcreateserial -days 397 \
-    -extfile <(printf "subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth" "$HOSTNAME_FQDN") -out "$CERT_DIR/cert.pem" 2>/dev/null
+    -extfile <(printf "subjectAltName=DNS:%s%s\nextendedKeyUsage=serverAuth" "$HOSTNAME_FQDN" "${UI_DOMAIN:+,DNS:$UI_DOMAIN}") -out "$CERT_DIR/cert.pem" 2>/dev/null
   cat "$CERT_DIR/cert.pem" "$CA/ca.pem" > "$CERT_DIR/fullchain.pem"
   rm -f "$CERT_DIR/req.csr"
   chgrp meelu-mail "$CERT_DIR"/*.pem
@@ -609,6 +643,10 @@ runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('firew
 DOVECOT_VERSION="$(dovecot --version 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' || echo 2.3)"
 [[ "$DOVECOT_VERSION" == 2.4 ]] || DOVECOT_VERSION=2.3
 runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('dovecot_version','$DOVECOT_VERSION') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+if [[ -n "$UI_DOMAIN" && "$UI_DOMAIN" != "$HOSTNAME_FQDN" ]]; then
+  runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('ui_hostname','$UI_DOMAIN') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+fi
+[[ "$PROXY" == nginx ]] && systemctl enable -q --now nginx
 
 log "Configuration de Postfix, Dovecot, Rspamd et du pare-feu"
 meelu apply
@@ -620,7 +658,7 @@ echo
 log "Meelu est installé."
 if [[ "$(runuser -u meelu -- sqlite3 "$DB" 'SELECT COUNT(*) FROM admins')" == 0 ]]; then
   meelu setup-link
-  if [[ "$MODE" == local ]]; then
+  if [[ "$MODE" == local && "$PROXY" != nginx ]]; then
     echo "Depuis votre poste : ssh -L 8443:127.0.0.1:8443 <serveur>, puis ouvrez le lien ci-dessus."
   fi
 fi

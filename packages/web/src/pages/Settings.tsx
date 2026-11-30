@@ -38,6 +38,7 @@ export function SettingsPage() {
   const [relayHost, setRelayHost] = useState('');
   const [relayUser, setRelayUser] = useState('');
   const [relayPassword, setRelayPassword] = useState('');
+  const [uiHost, setUiHost] = useState('');
 
   useEffect(() => {
     if (!s.data) return;
@@ -45,6 +46,7 @@ export function SettingsPage() {
     setLan(s.data.lanNetworks.join(', '));
     setRelayHost(s.data.relayHost ?? '');
     setRelayUser(s.data.relayUser ?? '');
+    setUiHost(s.data.uiHostname);
   }, [s.data]);
 
   const switchMode = async (e: FormEvent) => {
@@ -73,6 +75,18 @@ export function SettingsPage() {
     if (r) {
       setRelayPassword('');
       setMsg(r.applied?.ok === false ? 'Relais enregistré, mais Postfix n’a pas pu être rechargé : voir le journal.' : 'Relais enregistré et appliqué.');
+      await s.reload();
+    }
+  };
+  const saveUiHost = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await act.run(() => api<{ applied?: { ok: boolean } }>('/settings', { method: 'PATCH', body: { uiHostname: uiHost.trim().toLowerCase() || null } }));
+    if (r) {
+      setMsg(
+        r.applied?.ok === false
+          ? 'Domaine enregistré, mais nginx n’a pas pu être rechargé : voir le journal.'
+          : 'Vhost nginx mis à jour. Le certificat sera étendu à ce domaine dès qu’il pointera vers le serveur.',
+      );
       await s.reload();
     }
   };
@@ -170,6 +184,21 @@ export function SettingsPage() {
           </form>
         )}
       </div>
+
+      {s.data?.proxy === 'nginx' && (
+        <form className="card" onSubmit={saveUiHost}>
+          <h2>Adresse de l'interface</h2>
+          <p className="muted">L'interface est publiée par nginx, dans un vhost généré par Meelu (fichier /etc/nginx/conf.d/meelu.conf). Le domaine doit pointer vers ce serveur.</p>
+          <div className="f">
+            <label htmlFor="ui">Domaine ou sous-domaine</label>
+            <input id="ui" className="in mono" value={uiHost} onChange={(e) => setUiHost(e.target.value)} placeholder={session.hostname} />
+            <small>Vide pour utiliser {session.hostname}. Ensuite, ouvrez l'interface à cette nouvelle adresse.</small>
+          </div>
+          <button className="btn g" disabled={act.busy}>
+            Enregistrer
+          </button>
+        </form>
+      )}
 
       <form className="card" onSubmit={saveRelay}>
         <h2>Relais sortant</h2>
