@@ -94,7 +94,7 @@ Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configu
 
 ### Publier une version
 
-Pousser une étiquette `vX.Y.Z` lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Debian 12 (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
+Pousser une étiquette `vX.Y.Z`, ou créer la version depuis GitHub (« Draft a new release », nouvelle étiquette `vX.Y.Z` sur `main`, « Publish release »), lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Debian 12 (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
 
 ## Architecture
 

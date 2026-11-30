@@ -1,9 +1,17 @@
 name: Publication
-# Pousser une étiquette vX.Y.Z publie une version : archives amd64 et arm64 construites sous
-# Debian 12 (glibc la plus ancienne des cibles), sommes SHA-256 et script d'installation.
+# Publier une version : pousser une étiquette vX.Y.Z, ou créer la version sur GitHub
+# (« Draft a new release », étiquette vX.Y.Z sur main, « Publish release »). La CI y ajoute
+# les archives amd64 et arm64 construites sous Debian 12 (glibc la plus ancienne des cibles),
+# leurs sommes SHA-256 et le script d'installation.
 on:
   push:
     tags: ['v*.*.*']
+  release:
+    types: [published]
+# Une version créée sur GitHub déclenche les deux événements : une seule publication à la fois.
+concurrency:
+  group: publication-${{ github.ref_name }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -58,4 +66,8 @@ jobs:
         run: |
           cp installer/install.sh dist/install.sh
           (cd dist && sha256sum install.sh > install.sh.sha256)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Meelu $GITHUB_REF_NAME" --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Meelu $GITHUB_REF_NAME" --generate-notes
+          fi
