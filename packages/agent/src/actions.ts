@@ -1,0 +1,101 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { promises as fs, constants } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { Request, Response } from './protocol.js';
+import { TARGETS, SERVICES, STATUS_UNITS, DKIM_DIR, DKIM_OWNER } from './targets.js';
+
+const pexec = promisify(execFile);
+
+export interface Env {
+  /** Directory where meelu-core stages generated files. */
+  stagingDir: string;
+  /** Prefix for every absolute path (tests use a temporary directory; "" in production). */
+  root: string;
+  /** Runs a fixed command line, never through a shell. */
+  run(argv: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** Resolves user/group names to ids; returns undefined when chown should be skipped (tests). */
+  ids?(owner: string, group: string): Promise<{ uid: number; gid: number } | undefined>;
+}
+
+export const MAX_FILE = 1024 * 1024;
+
+export const systemRun: Env['run'] = async (argv) => {
+  try {
+    const { stdout, stderr } = await pexec(argv[0]!, argv.slice(1), { timeout: 60_000, env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' } });
+    return { code: 0, stdout, stderr };
+  } catch (e) {
+    const err = e as { code?: number; stdout?: string; stderr?: string; message: string };
+    return { code: typeof err.code === 'number' ? err.code : 1, stdout: err.stdout ?? '', stderr: err.stderr ?? err.message };
+  }
+};
+
+export async function systemIds(owner: string, group: string) {
+  const u = await systemRun(['id', '-u', owner]);
+  const g = await systemRun(['getent', 'group', group]);
+  if (u.code !== 0 || g.code !== 0) throw new Error(`Utilisateur ou groupe inconnu : ${owner}:${group}`);
+  return { uid: Number(u.stdout.trim()), gid: Number(g.stdout.split(':')[2]) };
+}
+
+/** Writes a file atomically (temp file + rename) with the given mode and ownership. */
+async function atomicWrite(env: Env, path: string, content: Buffer | string, t: { owner: string; group: string; mode: number }) {
+  const full = env.root + path;
+  await fs.mkdir(dirname(full), { recursive: true, mode: 0o755 });
+  const tmp = `${full}.meelu-tmp`;
+  await fs.writeFile(tmp, content, { mode: t.mode, flag: 'w' });
+  await fs.chmod(tmp, t.mode);
+  const ids = await env.ids?.(t.owner, t.group);
+  if (ids) await fs.chown(tmp, ids.uid, ids.gid);
+  await fs.rename(tmp, full);
+}
+
+export async function handle(env: Env, req: Request): Promise<Response> {
+  switch (req.action) {
+    case 'status': {
+      const services: Record<string, string> = {};
+      for (const unit of STATUS_UNITS) {
+        const r = await env.run(['systemctl', 'is-active', unit]);
+        services[unit] = r.stdout.trim() || 'unknown';
+      }
+      return { ok: true, data: { services } };
+    }
+
+    case 'install-config': {
+      // Read and check every file first, so a bad file installs nothing.
+      const staged: [string, Buffer][] = [];
+      for (const name of req.names) {
+        const src = join(env.stagingDir, name);
+        const st = await fs.lstat(src).catch(() => undefined);
+        if (!st || !st.isFile()) return { ok: false, error: `Fichier préparé absent ou invalide : ${name}` };
+        if (st.size > MAX_FILE) return { ok: false, error: `Fichier trop volumineux : ${name}` };
+        const fh = await fs.open(src, constants.O_RDONLY | constants.O_NOFOLLOW);
+        try {
+          staged.push([name, await fh.readFile()]);
+        } finally {
+          await fh.close();
+        }
+      }
+      for (const [name, content] of staged) await atomicWrite(env, TARGETS[name]!.path, content, TARGETS[name]!);
+      return { ok: true, data: { installed: staged.map(([n]) => n) } };
+    }
+
+    case 'write-dkim-key': {
+      await atomicWrite(env, `${DKIM_DIR}/${req.domain}.${req.selector}.key`, req.pem, DKIM_OWNER);
+      return { ok: true };
+    }
+
+    case 'remove-dkim-key': {
+      await fs.rm(`${env.root}${DKIM_DIR}/${req.domain}.${req.selector}.key`, { force: true });
+      return { ok: true };
+    }
+
+    case 'reload': {
+      const s = SERVICES[req.service];
+      const check = await env.run(s.check);
+      if (check.code !== 0) return { ok: false, error: `Configuration ${req.service} refusée : ${(check.stderr || check.stdout).trim().slice(0, 2000)}` };
+      const r = await env.run(s.reload);
+      if (r.code !== 0) return { ok: false, error: `Rechargement de ${req.service} impossible : ${r.stderr.trim().slice(0, 2000)}` };
+      return { ok: true };
+    }
+  }
+}

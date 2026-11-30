@@ -1,0 +1,42 @@
+import type { Mode } from '../config.js';
+import { postfixMain, postfixMaster, postfixMaps } from './postfix.js';
+import { dovecotConf, dovecotSql } from './dovecot.js';
+import { rspamdDkim } from './rspamd.js';
+import { nftables } from './nftables.js';
+
+export interface DkimFile {
+  domain: string;
+  selector: string;
+}
+
+export interface GenInput {
+  hostname: string;
+  mode: Mode;
+  dbPath: string;
+  /** Networks allowed to reach SMTP/IMAP in local mode. */
+  lanNetworks: string[];
+  sshPort: number;
+  /** Optional outbound relay, "[host]:port". */
+  relayHost?: string | undefined;
+  dkim: DkimFile[];
+}
+
+/**
+ * Generated files, keyed by the logical name that meelu-agent maps to a fixed path.
+ * The agent refuses any name that is not in its own table, so this list and
+ * packages/agent/src/targets.ts must stay in sync (checked by a test).
+ */
+export function generateAll(i: GenInput): Record<string, string> {
+  return {
+    'postfix/main.cf': postfixMain(i),
+    'postfix/master.cf': postfixMaster(),
+    ...Object.fromEntries(Object.entries(postfixMaps(i.dbPath)).map(([k, v]) => [`postfix/${k}`, v])),
+    'dovecot/99-meelu.conf': dovecotConf(i),
+    'dovecot/meelu-sql.conf.ext': dovecotSql(i.dbPath),
+    'rspamd/dkim_signing.conf': rspamdDkim(i.dkim),
+    'rspamd/arc.conf': rspamdDkim(i.dkim),
+    'nftables/meelu.nft': nftables(i),
+  };
+}
+
+export { HEADER, safe } from './util.js';

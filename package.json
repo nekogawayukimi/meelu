@@ -1,0 +1,15 @@
+{
+  "name": "meelu",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Installation et administration simplifiées d'un serveur mail Linux",
+  "workspaces": ["packages/server", "packages/agent", "packages/web"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "npm run build -w packages/agent && npm run build -w packages/server && npm run build -w packages/web",
+    "test": "npm test -w packages/server && npm test -w packages/agent",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:server": "npm run dev -w packages/server",
+    "dev:web": "npm run dev -w packages/web"
+  }
+}

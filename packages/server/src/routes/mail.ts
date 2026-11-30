@@ -1,0 +1,171 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import type { Ctx } from '../app.js';
+import { wrap, requireScope, actorOf } from '../http.js';
+import { audit } from '../audit.js';
+import { DomainName, Email, LocalPart, Password } from '../validation.js';
+import * as mail from '../services/mail.js';
+import { createDkimPair, listDkimKeys, promotePendingKeys } from '../services/dkim.js';
+import { applyMailConfig } from '../services/apply.js';
+
+const AliasSource = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((s) => (s.startsWith('@') ? DomainName.safeParse(s.slice(1)).success : Email.safeParse(s).success), 'Adresse ou catch-all invalide');
+const Destinations = z.array(Email).min(1).max(50);
+
+export function mailRoutes(ctx: Ctx): Router {
+  const { db, box } = ctx;
+  const r = Router();
+  const apply = () => applyMailConfig(db, ctx.cfg, box, ctx.agent);
+
+  // --- Domaines ---
+  r.get('/domains', requireScope('domains:read'), (_req, res) => {
+    res.json(mail.listDomains(db));
+  });
+
+  r.post(
+    '/domains',
+    requireScope('domains:write'),
+    wrap(async (req, res) => {
+      const { name } = z.object({ name: DomainName }).parse(req.body);
+      const d = mail.createDomain(db, box, name);
+      audit(db, actorOf(req), 'domain.created', name);
+      const applied = await apply();
+      res.status(201).json({ ...d, applied });
+    }),
+  );
+
+  r.get('/domains/:name', requireScope('domains:read'), (req, res) => {
+    const d = mail.getDomain(db, DomainName.parse(req.params.name));
+    res.json({ ...d, dkim: listDkimKeys(db, d.id) });
+  });
+
+  r.delete(
+    '/domains/:name',
+    requireScope('domains:write'),
+    wrap(async (req, res) => {
+      const name = DomainName.parse(req.params.name);
+      mail.deleteDomain(db, name);
+      audit(db, actorOf(req), 'domain.deleted', name);
+      await apply();
+      res.status(204).end();
+    }),
+  );
+
+  r.post(
+    '/domains/:name/dkim/rotate',
+    requireScope('domains:write'),
+    wrap(async (req, res) => {
+      const d = mail.getDomain(db, DomainName.parse(req.params.name));
+      const keys = createDkimPair(db, box, d.id);
+      audit(db, actorOf(req), 'dkim.rotation_started', `${d.name} ${keys.map((k) => k.selector).join(',')}`);
+      res.status(201).json(keys);
+    }),
+  );
+
+  r.post(
+    '/domains/:name/dkim/promote',
+    requireScope('domains:write'),
+    wrap(async (req, res) => {
+      const d = mail.getDomain(db, DomainName.parse(req.params.name));
+      const n = promotePendingKeys(db, d.id);
+      audit(db, actorOf(req), 'dkim.promoted', d.name);
+      const applied = n ? await apply() : undefined;
+      res.json({ promoted: n, applied });
+    }),
+  );
+
+  // --- Boîtes ---
+  r.get('/mailboxes', requireScope('mailboxes:read'), (req, res) => {
+    const domain = req.query.domain ? DomainName.parse(req.query.domain) : undefined;
+    res.json(mail.listMailboxes(db, domain));
+  });
+
+  r.post(
+    '/mailboxes',
+    requireScope('mailboxes:write'),
+    wrap(async (req, res) => {
+      const b = z
+        .object({
+          address: Email,
+          name: z.string().max(128).default(''),
+          password: Password,
+          quotaMb: z.number().int().min(0).max(10_000_000).default(5120),
+          sendOnly: z.boolean().default(false),
+        })
+        .parse(req.body);
+      const m = await mail.createMailbox(db, b);
+      audit(db, actorOf(req), 'mailbox.created', m.address);
+      res.status(201).json(m);
+    }),
+  );
+
+  r.get('/mailboxes/:address', requireScope('mailboxes:read'), (req, res) => {
+    res.json(mail.getMailbox(db, Email.parse(req.params.address)));
+  });
+
+  r.patch(
+    '/mailboxes/:address',
+    requireScope('mailboxes:write'),
+    wrap(async (req, res) => {
+      const address = Email.parse(req.params.address);
+      const patch = z
+        .object({
+          name: z.string().max(128).optional(),
+          password: Password.optional(),
+          quotaMb: z.number().int().min(0).max(10_000_000).optional(),
+          active: z.boolean().optional(),
+          sendOnly: z.boolean().optional(),
+        })
+        .strict()
+        .parse(req.body);
+      const m = await mail.updateMailbox(db, address, patch);
+      audit(db, actorOf(req), patch.password ? 'mailbox.password_changed' : 'mailbox.updated', address);
+      res.json(m);
+    }),
+  );
+
+  r.delete('/mailboxes/:address', requireScope('mailboxes:write'), (req, res) => {
+    const address = Email.parse(req.params.address);
+    mail.deleteMailbox(db, address);
+    audit(db, actorOf(req), 'mailbox.deleted', address);
+    res.status(204).end();
+  });
+
+  // --- Alias ---
+  r.get('/aliases', requireScope('aliases:read'), (req, res) => {
+    const domain = req.query.domain ? DomainName.parse(req.query.domain) : undefined;
+    res.json(mail.listAliases(db, domain));
+  });
+
+  r.post('/aliases', requireScope('aliases:write'), (req, res) => {
+    const b = z.object({ source: AliasSource, destinations: Destinations }).parse(req.body);
+    const a = mail.createAlias(db, b);
+    audit(db, actorOf(req), 'alias.created', a.source);
+    res.status(201).json(a);
+  });
+
+  r.patch('/aliases/:source', requireScope('aliases:write'), (req, res) => {
+    const source = AliasSource.parse(req.params.source);
+    const patch = z.object({ destinations: Destinations.optional(), active: z.boolean().optional() }).strict().parse(req.body);
+    const a = mail.updateAlias(db, source, patch);
+    audit(db, actorOf(req), 'alias.updated', source);
+    res.json(a);
+  });
+
+  r.delete('/aliases/:source', requireScope('aliases:write'), (req, res) => {
+    const source = AliasSource.parse(req.params.source);
+    mail.deleteAlias(db, source);
+    audit(db, actorOf(req), 'alias.deleted', source);
+    res.status(204).end();
+  });
+
+  // Used by the UI to suggest a local part without a round trip per keystroke.
+  r.get('/validate/local-part/:v', (req, res) => {
+    res.json({ valid: LocalPart.safeParse(req.params.v).success });
+  });
+
+  return r;
+}

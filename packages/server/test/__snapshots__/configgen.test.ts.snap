@@ -1,0 +1,17 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`génération de configuration > produit les fichiers attendus 1`] = `
+[
+  "dovecot/99-meelu.conf",
+  "dovecot/meelu-sql.conf.ext",
+  "nftables/meelu.nft",
+  "postfix/aliases.cf",
+  "postfix/domains.cf",
+  "postfix/mailboxes.cf",
+  "postfix/main.cf",
+  "postfix/master.cf",
+  "postfix/sender-logins.cf",
+  "rspamd/arc.conf",
+  "rspamd/dkim_signing.conf",
+]
+`;

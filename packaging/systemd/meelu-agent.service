@@ -1,0 +1,35 @@
+[Unit]
+Description=Meelu agent (actions système listées, socket Unix uniquement)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Environment=NODE_ENV=production
+ExecStart=/opt/meelu/node/bin/node /opt/meelu/agent/dist/index.js
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=meelu
+RuntimeDirectoryMode=0750
+
+# L'agent n'écrit que dans les fichiers de configuration gérés et le dossier des clés DKIM.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+ReadWritePaths=/etc/postfix /etc/dovecot /etc/rspamd/local.d /etc/nftables.d /var/lib/rspamd /run/meelu
+ReadOnlyPaths=/var/lib/meelu/staging
+
+[Install]
+WantedBy=multi-user.target
