@@ -52,6 +52,10 @@ async function main() {
   mkdirSync(dirname(SOCKET), { recursive: true, mode: 0o750 });
   rmSync(SOCKET, { force: true });
   const { gid } = await systemIds('root', GROUP);
+  // systemd creates /run/meelu as root:root 0750: the meelu group must be able to traverse it
+  // to reach the socket.
+  chownSync(dirname(SOCKET), 0, gid);
+  chmodSync(dirname(SOCKET), 0o750);
   const server = createServer(serve);
   server.listen(SOCKET, () => {
     chmodSync(SOCKET, 0o660);
