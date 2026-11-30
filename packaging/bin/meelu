@@ -1,0 +1,9 @@
+#!/bin/sh
+# Commande « meelu » : installée par l'installeur et remplacée par « meelu update ».
+PREFIX=/opt/meelu
+case "${1:-}" in
+  update) shift; exec bash "$PREFIX/installer/update.sh" "$@" ;;
+  version|--version) cat "$PREFIX/VERSION"; exit 0 ;;
+esac
+[ "$(id -u)" = 0 ] || { echo "meelu : à lancer en root (sudo meelu …)." >&2; exit 1; }
+exec runuser -u meelu -- env MEELU_CONFIG=/etc/meelu/meelu.json NODE_ENV=production "$PREFIX/node/bin/node" "$PREFIX/server/dist/cli.js" "$@"

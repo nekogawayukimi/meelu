@@ -13,7 +13,7 @@
   },
   "scripts": {
     "build": "npm run build -w packages/agent && npm run build -w packages/server && npm run build -w packages/web",
-    "test": "npm test -w packages/server && npm test -w packages/agent && bash installer/test/preflight.test.sh",
+    "test": "npm test -w packages/server && npm test -w packages/agent && bash installer/test/preflight.test.sh && bash installer/test/update.test.sh",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "dev:server": "npm run dev -w packages/server",
     "dev:web": "npm run dev -w packages/web"

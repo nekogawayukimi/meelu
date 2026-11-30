@@ -31,9 +31,11 @@ for p in server agent; do
 done
 cp -r packages/web/dist "$PKG/web"
 mkdir -p "$PKG/packaging" "$PKG/installer"
-cp -r packaging/systemd "$PKG/packaging/"
-cp installer/install.sh "$PKG/installer/"
+cp -r packaging/systemd packaging/bin "$PKG/packaging/"
+cp installer/install.sh installer/update.sh "$PKG/installer/"
 echo "$VERSION" > "$PKG/VERSION"
+# Version de Node.js embarquée : « meelu update » l'installe si elle change.
+node -p 'process.versions.node' > "$PKG/NODE_VERSION"
 
 mkdir -p "$OUT"
 tar -C "$STAGE" -czf "$OUT/meelu-linux-$ARCH.tar.gz" meelu

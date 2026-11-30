@@ -99,6 +99,6 @@ switch (cmd) {
     break;
   }
   default:
-    console.log('Usage : meelu <init [prod|local] | setup-link | apply | cert [renew] | restore <fichier>>');
+    console.log('Usage : meelu <init [prod|local] | setup-link | apply | cert [renew] | restore <fichier> | update [--check|--rollback] | version>');
     process.exit(cmd ? 1 : 0);
 }

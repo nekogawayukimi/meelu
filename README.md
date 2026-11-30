@@ -16,7 +16,7 @@ curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/ins
 sha256sum -c install.sh.sha256 && bash install.sh --mode prod --hostname mail.exemple.fr
 ```
 
-Le script télécharge l'archive de la dernière version publiée (ou `--version vX.Y.Z`) et vérifie sa somme SHA-256. Relancer le script met Meelu à jour en gardant les données. Depuis le dépôt, pour le développement : `installer/install.sh --from-source /chemin/du/depot …`.
+Le script télécharge l'archive de la dernière version publiée (ou `--version vX.Y.Z`) et vérifie sa somme SHA-256. Les mises à jour se font ensuite avec `sudo meelu update` (voir plus bas). Depuis le dépôt, pour le développement : `installer/install.sh --from-source /chemin/du/depot …`.
 
 Le script installe les paquets, crée les comptes système, embarque son propre Node.js 22 (vérifié par somme de contrôle), génère la configuration, active le pare-feu, puis affiche un **lien de configuration à usage unique** pour créer le compte administrateur.
 
@@ -36,6 +36,27 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--from-source DIR` | Compile et installe depuis un dépôt local |
 | `--no-lists` | N'installe pas Mailman 3 (pas de listes de diffusion) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
+
+### Mise à jour
+
+```sh
+sudo meelu update --check     # version installée et dernière version publiée
+sudo meelu update             # met à jour vers la dernière version, après confirmation
+sudo meelu update --rollback  # revient à la version précédente
+```
+
+`meelu update` télécharge l'archive de la nouvelle version et vérifie sa somme SHA-256, puis confie la suite au script de cette nouvelle version, qui sait ce dont elle a besoin (version de Node.js embarquée, fichiers systemd). Il arrête l'interface, sauvegarde la base dans `/var/backups/meelu/avant-maj-<ancienne>-vers-<nouvelle>-<date>.db`, remplace le code (l'ancien est gardé dans `/opt/meelu/previous`), redémarre les services, vérifie que l'interface répond et réinstalle la configuration (`meelu apply`). Si une étape échoue, l'ancienne version et la base d'avant la mise à jour sont remises en place automatiquement. Le courrier continue d'être reçu et distribué pendant l'opération : seule l'interface s'interrompt quelques secondes.
+
+| Option | Rôle |
+| --- | --- |
+| `--check` | Affiche la version installée et la dernière publiée, sans rien modifier |
+| `--version vX.Y.Z` | Installe cette version plutôt que la dernière |
+| `--archive FICHIER` | Installe une archive déjà téléchargée (serveur sans accès à GitHub), vérifiée par `FICHIER.sha256` |
+| `--rollback` | Revient à la version précédente ; la base revient à son état d'avant la mise à jour |
+| `--force` | Réinstalle la même version ou installe une version plus ancienne |
+| `-y`, `--yes` | Pas de confirmation (tâches planifiées) |
+
+`meelu version` affiche la version installée.
 
 ### Serveur déjà utilisé
 
@@ -168,7 +189,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
 | 6. Supervision | Tableau de bord (file d'attente, compteurs Rspamd, listes noires, expiration du certificat), gestion de la file, bannissements fail2ban, sauvegarde chiffrée et `meelu restore` | Fait |
 | 6 bis. Supervision avancée | Rapports DMARC et TLS-RPT, alertes par e-mail, journaux mail dans l'interface, WebAuthn | À faire |
-| 7. Distribution | Archives publiées par la CI (amd64, arm64), téléchargement vérifié par l'installeur, `--version`, mise à jour en relançant le script | Fait |
+| 7. Distribution | Archives publiées par la CI (amd64, arm64), téléchargement vérifié par l'installeur, `--version`, `meelu update` avec retour arrière automatique | Fait |
 | 7 bis. Paquets signés | Paquets `.deb` et dépôt APT signés (clé de signature à fournir), documentation OpenAPI | À faire |
 
 L'API destinée aux applications tierces est décrite pour un assistant dans [docs/meelu-api-pour-claude.md](docs/meelu-api-pour-claude.md).

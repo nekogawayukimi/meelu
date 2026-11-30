@@ -4,7 +4,8 @@
 #   curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
 #   sudo bash install.sh --mode prod --hostname mail.exemple.fr
 #
-# Le script est idempotent : le relancer met à jour sans perdre les données.
+# Le script est idempotent : le relancer réapplique l'installation sans perdre les données.
+# Pour les mises à jour, préférez « sudo meelu update ».
 set -euo pipefail
 
 MODE=local
@@ -462,8 +463,12 @@ if [[ -n "$FROM_SOURCE" ]]; then
   done
   rm -rf "${PREFIX:?}/web"
   cp -r "$FROM_SOURCE/packages/web/dist" "$PREFIX/web"
-  install -d "$PREFIX/packaging"
-  cp -r "$FROM_SOURCE/packaging/systemd" "$PREFIX/packaging/"
+  rm -rf "${PREFIX:?}/packaging" "${PREFIX:?}/installer"
+  install -d "$PREFIX/packaging" "$PREFIX/installer"
+  cp -r "$FROM_SOURCE/packaging/systemd" "$FROM_SOURCE/packaging/bin" "$PREFIX/packaging/"
+  install -m 0755 "$FROM_SOURCE/installer/update.sh" "$PREFIX/installer/update.sh"
+  echo "$(node -p "require('$FROM_SOURCE/package.json').version")-source" > "$PREFIX/VERSION"
+  echo "$NODE_VERSION" > "$PREFIX/NODE_VERSION"
 else
   # Archive publiée sur GitHub, vérifiée par sa somme SHA-256 (téléchargées en HTTPS).
   [[ "$RELEASE" == latest || "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die "--version : format vX.Y.Z attendu."
@@ -475,20 +480,18 @@ else
   curl -fsSL "$base/$file.sha256" -o "$tmp/$file.sha256" || die "Somme de contrôle introuvable : $base/$file.sha256"
   (cd "$tmp" && sha256sum -c --quiet "$file.sha256") || die "Somme de contrôle de l'archive Meelu invalide."
   tar -xzf "$tmp/$file" -C "$tmp"
-  for pkg in server agent web packaging; do
+  for pkg in server agent web packaging installer; do
     rm -rf "${PREFIX:?}/${pkg:?}"
     cp -r "$tmp/meelu/$pkg" "$PREFIX/$pkg"
   done
   install -m 0644 "$tmp/meelu/VERSION" "$PREFIX/VERSION"
+  [[ -f "$tmp/meelu/NODE_VERSION" ]] && install -m 0644 "$tmp/meelu/NODE_VERSION" "$PREFIX/NODE_VERSION"
   log "Meelu $(cat "$PREFIX/VERSION")"
   rm -rf "${tmp:?}"
 fi
 
-cat > /usr/local/bin/meelu <<WRAP
-#!/bin/sh
-exec runuser -u meelu -- env MEELU_CONFIG=/etc/meelu/meelu.json NODE_ENV=production $NODE_DIR/bin/node $PREFIX/server/dist/cli.js "\$@"
-WRAP
-chmod 0755 /usr/local/bin/meelu
+# Commande « meelu » (administration, et « meelu update » pour les mises à jour).
+install -m 0755 "$PREFIX/packaging/bin/meelu" /usr/local/bin/meelu
 
 # ------------------------------------------------------------------ configuration Meelu
 if [[ "$PROXY" == nginx ]]; then
