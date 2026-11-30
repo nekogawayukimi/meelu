@@ -61,6 +61,18 @@ describe('actions', () => {
     expect(r).toEqual({ ok: false, error: 'Configuration postfix refusée : syntax error' });
     expect(ran).toEqual([['postfix', 'check']]);
   });
+
+  it('démarre un service arrêté au lieu d’échouer à le recharger', async () => {
+    const { e, ran } = env();
+    expect(await handle(e, { action: 'reload', service: 'postfix' })).toMatchObject({ ok: true });
+    expect(ran).toEqual([['postfix', 'check'], ['systemctl', 'reload-or-restart', 'postfix']]);
+  });
+
+  it('teste nginx hors du confinement de l’agent (/run en lecture seule)', async () => {
+    const { e, ran } = env();
+    await handle(e, { action: 'reload', service: 'nginx' });
+    expect(ran[0]).toEqual(['systemd-run', '--quiet', '--wait', '--collect', '--pipe', '--', 'nginx', '-t']);
+  });
 });
 
 describe('reprise d’un système existant', () => {
