@@ -54,6 +54,7 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
 
   const files = generateAll({
     hostname: cfg.hostname,
+    heloName: getSetting(db, 'helo_name'),
     mode: getMode(db, cfg.mode),
     dbPath: cfg.dbPath,
     lanNetworks: settingsList(db, 'lan_networks'),

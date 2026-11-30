@@ -23,7 +23,8 @@ Le script installe les paquets, crée les comptes système, choisit Node.js (voi
 | Option | Rôle |
 | --- | --- |
 | `--mode prod\|local` | Mode de fonctionnement (modifiable ensuite dans Paramètres) |
-| `--hostname` | Nom d'hôte du serveur mail, qui doit correspondre au DNS inverse en production |
+| `--hostname` | Nom d'hôte du serveur mail (MX, certificat). Il n'a pas à être le DNS inverse de l'IP, voir `--helo-name` |
+| `--helo-name` | Nom du DNS inverse (PTR) de l'IP s'il diffère du nom d'hôte : Postfix l'annonce en envoi (HELO). Détecté automatiquement en production quand ce nom pointe bien vers l'IP ; modifiable dans Paramètres |
 | `--lan` | Réseaux autorisés à joindre SMTP/IMAP en mode local |
 | `--ssh-port` | Port SSH laissé ouvert par le pare-feu |
 | `--ui-domain` | Domaine ou sous-domaine de l'interface (ex. `admin.exemple.fr`), publié par un vhost nginx |
