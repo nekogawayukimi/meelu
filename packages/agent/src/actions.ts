@@ -41,6 +41,13 @@ export async function systemIds(owner: string, group: string) {
 async function atomicWrite(env: Env, path: string, content: Buffer | string, t: { owner: string; group: string; mode: number }) {
   const full = env.root + path;
   await fs.mkdir(dirname(full), { recursive: true, mode: 0o755 });
+  // The first time Meelu replaces a file it did not write, the original is kept next to it.
+  const orig = `${full}.meelu-orig`;
+  const current = await fs.readFile(full, 'utf8').catch(() => undefined);
+  if (current !== undefined && !current.includes('Généré par Meelu') && !(await fs.stat(orig).catch(() => undefined))) {
+    await fs.copyFile(full, orig);
+    await fs.chmod(orig, 0o600);
+  }
   const tmp = `${full}.meelu-tmp`;
   await fs.writeFile(tmp, content, { mode: t.mode, flag: 'w' });
   await fs.chmod(tmp, t.mode);

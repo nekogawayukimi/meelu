@@ -61,3 +61,17 @@ describe('actions', () => {
     expect(ran).toEqual([['postfix', 'check']]);
   });
 });
+
+describe('reprise d’un système existant', () => {
+  it('garde une copie du fichier d’origine la première fois seulement', async () => {
+    const { e, root, stagingDir } = env();
+    mkdirSync(join(root, '/etc/postfix'), { recursive: true });
+    writeFileSync(join(root, '/etc/postfix/main.cf'), 'relayhost = [old]:25\n');
+    writeFileSync(join(stagingDir, 'postfix/main.cf'), '# Généré par Meelu.\nmyhostname = a\n');
+    await handle(e, { action: 'install-config', names: ['postfix/main.cf'] });
+    writeFileSync(join(stagingDir, 'postfix/main.cf'), '# Généré par Meelu.\nmyhostname = b\n');
+    await handle(e, { action: 'install-config', names: ['postfix/main.cf'] });
+    expect(readFileSync(join(root, '/etc/postfix/main.cf.meelu-orig'), 'utf8')).toBe('relayhost = [old]:25\n');
+    expect(readFileSync(join(root, '/etc/postfix/main.cf'), 'utf8')).toContain('myhostname = b');
+  });
+});
