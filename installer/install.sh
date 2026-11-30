@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Meelu : installation d'un serveur mail complet en une commande.
 #
-#   curl -fsSL https://get.meelu.dev | sudo bash -s -- --mode prod --hostname mail.exemple.fr
+#   curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
+#   sudo bash install.sh --mode prod --hostname mail.exemple.fr
 #
 # Le script est idempotent : le relancer met à jour sans perdre les données.
 set -euo pipefail
@@ -11,6 +12,8 @@ HOSTNAME_FQDN="$(hostname -f 2>/dev/null || hostname)"
 LAN=""
 SSH_PORT=22
 FROM_SOURCE=""
+RELEASE="latest"
+REPO_URL="https://github.com/nekogawayukimi/meelu"
 LISTS=1
 ASSUME_YES=0
 CHECK_ONLY=0
@@ -302,6 +305,7 @@ Usage : install.sh [options]
                           (désinstaller/arrêter l'autre serveur mail, écraser les configurations)
   --adopt                 Ancien nom de --replace
   --force                 Continuer malgré des conflits bloquants non résolus (déconseillé)
+  --version vX.Y.Z        Version publiée à installer (défaut : la dernière)
   --from-source DIR       Installer depuis un dépôt Meelu local (développement)
   --no-lists              Ne pas installer Mailman 3 (pas de listes de diffusion)
   -y, --yes               Ne pas demander de confirmation
@@ -318,6 +322,7 @@ while [[ $# -gt 0 ]]; do
     --lan) LAN="$2"; shift 2 ;;
     --ssh-port) SSH_PORT="$2"; shift 2 ;;
     --from-source) FROM_SOURCE="$(cd "$2" && pwd)"; shift 2 ;;
+    --version) RELEASE="$2"; shift 2 ;;
     --web-port) WEB_PORT="$2"; shift 2 ;;
     --firewall) FIREWALL="$2"; shift 2 ;;
     --no-lists) LISTS=0; shift ;;
@@ -423,19 +428,38 @@ fi
 export PATH="$NODE_DIR/bin:$PATH"
 
 # ------------------------------------------------------------------ Meelu
-[[ -n "$FROM_SOURCE" ]] || die "Aucune version publiée pour l'instant : utilisez --from-source <dossier du dépôt meelu>."
-log "Compilation de Meelu depuis $FROM_SOURCE"
-(cd "$FROM_SOURCE" && npm ci --no-audit --no-fund && npm run build)
-for pkg in server agent; do
-  rm -rf "${PREFIX:?}/${pkg:?}"
-  install -d "$PREFIX/$pkg"
-  cp -r "$FROM_SOURCE/packages/$pkg/dist" "$FROM_SOURCE/packages/$pkg/package.json" "$PREFIX/$pkg/"
-  (cd "$PREFIX/$pkg" && npm install --omit=dev --no-audit --no-fund --no-package-lock >/dev/null)
-done
-rm -rf "${PREFIX:?}/web"
-cp -r "$FROM_SOURCE/packages/web/dist" "$PREFIX/web"
-install -d "$PREFIX/packaging"
-cp -r "$FROM_SOURCE/packaging/systemd" "$PREFIX/packaging/"
+if [[ -n "$FROM_SOURCE" ]]; then
+  log "Compilation de Meelu depuis $FROM_SOURCE"
+  (cd "$FROM_SOURCE" && npm ci --no-audit --no-fund && npm run build)
+  for pkg in server agent; do
+    rm -rf "${PREFIX:?}/${pkg:?}"
+    install -d "$PREFIX/$pkg"
+    cp -r "$FROM_SOURCE/packages/$pkg/dist" "$FROM_SOURCE/packages/$pkg/package.json" "$PREFIX/$pkg/"
+    (cd "$PREFIX/$pkg" && npm install --omit=dev --no-audit --no-fund --no-package-lock >/dev/null)
+  done
+  rm -rf "${PREFIX:?}/web"
+  cp -r "$FROM_SOURCE/packages/web/dist" "$PREFIX/web"
+  install -d "$PREFIX/packaging"
+  cp -r "$FROM_SOURCE/packaging/systemd" "$PREFIX/packaging/"
+else
+  # Archive publiée sur GitHub, vérifiée par sa somme SHA-256 (téléchargées en HTTPS).
+  [[ "$RELEASE" == latest || "$RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die "--version : format vX.Y.Z attendu."
+  base="$REPO_URL/releases/$([[ "$RELEASE" == latest ]] && echo latest/download || echo "download/$RELEASE")"
+  file="meelu-linux-$ARCH.tar.gz"
+  log "Téléchargement de Meelu ($RELEASE, $ARCH)"
+  tmp="$(mktemp -d)"
+  curl -fsSL "$base/$file" -o "$tmp/$file" || die "Téléchargement impossible : $base/$file"
+  curl -fsSL "$base/$file.sha256" -o "$tmp/$file.sha256" || die "Somme de contrôle introuvable : $base/$file.sha256"
+  (cd "$tmp" && sha256sum -c --quiet "$file.sha256") || die "Somme de contrôle de l'archive Meelu invalide."
+  tar -xzf "$tmp/$file" -C "$tmp"
+  for pkg in server agent web packaging; do
+    rm -rf "${PREFIX:?}/${pkg:?}"
+    cp -r "$tmp/meelu/$pkg" "$PREFIX/$pkg"
+  done
+  install -m 0644 "$tmp/meelu/VERSION" "$PREFIX/VERSION"
+  log "Meelu $(cat "$PREFIX/VERSION")"
+  rm -rf "${tmp:?}"
+fi
 
 cat > /usr/local/bin/meelu <<WRAP
 #!/bin/sh

@@ -4,16 +4,19 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étapes 1, 3, 4, 5 et 6.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1 et 3 à 7.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
 Sur un Debian 12, Debian 13 ou Ubuntu 24.04 tout juste installé, en root :
 
 ```sh
-git clone https://github.com/nekogawayukimi/meelu.git /root/meelu
-/root/meelu/installer/install.sh --from-source /root/meelu --mode local --hostname mail.lan --lan 192.168.1.0/24
+curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh
+curl -fsSLO https://github.com/nekogawayukimi/meelu/releases/latest/download/install.sh.sha256
+sha256sum -c install.sh.sha256 && bash install.sh --mode prod --hostname mail.exemple.fr
 ```
+
+Le script télécharge l'archive de la dernière version publiée (ou `--version vX.Y.Z`) et vérifie sa somme SHA-256. Relancer le script met Meelu à jour en gardant les données. Depuis le dépôt, pour le développement : `installer/install.sh --from-source /chemin/du/depot …`.
 
 Le script installe les paquets, crée les comptes système, embarque son propre Node.js 22 (vérifié par somme de contrôle), génère la configuration, active le pare-feu, puis affiche un **lien de configuration à usage unique** pour créer le compte administrateur.
 
@@ -27,6 +30,8 @@ Le script installe les paquets, crée les comptes système, embarque son propre 
 | `--firewall auto\|nftables\|none` | `none` si vous gérez vous-même le pare-feu (`auto` choisit `none` quand ufw ou firewalld est actif) |
 | `--check` | Analyse le système et affiche le rapport sans rien modifier |
 | `--replace` | Applique sans question toutes les actions de remplacement proposées (alias : `--adopt`) |
+| `--version vX.Y.Z` | Version publiée à installer (défaut : la dernière) |
+| `--from-source DIR` | Compile et installe depuis un dépôt local |
 | `--no-lists` | N'installe pas Mailman 3 (pas de listes de diffusion) |
 | `--force` | Continue malgré des conflits bloquants (déconseillé) |
 
@@ -56,7 +61,9 @@ Un programme qui tient un port mail hors de systemd et de Docker doit être arr�
 
 Avant toute écriture, `/etc/postfix`, `/etc/dovecot`, `/etc/rspamd`, la configuration du pare-feu, de fail2ban, d'Exim et d'OpenDKIM sont archivés dans `/var/backups/meelu/avant-meelu-<date>.tar.gz`. Chaque fichier remplacé pour la première fois est aussi conservé à côté, avec le suffixe `.meelu-orig`.
 
-Quand des versions seront publiées, la commande deviendra `curl -fsSL https://get.meelu.dev | sudo bash -s -- --mode prod --hostname mail.exemple.fr`.
+### Publier une version
+
+Pousser une étiquette `vX.Y.Z` lance `.github/workflows/release.yml` : tests, archives `meelu-linux-amd64.tar.gz` et `meelu-linux-arm64.tar.gz` construites sous Debian 12 (`scripts/build-release.sh`), sommes SHA-256, `install.sh`, et publication de la version sur GitHub. Les téléchargements anonymes supposent un dépôt public.
 
 ## Architecture
 
@@ -150,6 +157,7 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
 | 6. Supervision | Tableau de bord (file d'attente, compteurs Rspamd, listes noires, expiration du certificat), gestion de la file, bannissements fail2ban, sauvegarde chiffrée et `meelu restore` | Fait |
 | 6 bis. Supervision avancée | Rapports DMARC et TLS-RPT, alertes par e-mail, journaux mail dans l'interface, WebAuthn | À faire |
-| 7. Distribution | Paquets `.deb` signés, dépôt APT, script `get.meelu.dev`, mises à jour, documentation OpenAPI | À faire |
+| 7. Distribution | Archives publiées par la CI (amd64, arm64), téléchargement vérifié par l'installeur, `--version`, mise à jour en relançant le script | Fait |
+| 7 bis. Paquets signés | Paquets `.deb` et dépôt APT signés (clé de signature à fournir), documentation OpenAPI | À faire |
 
 L'API destinée aux applications tierces est décrite pour un assistant dans [docs/meelu-api-pour-claude.md](docs/meelu-api-pour-claude.md).
