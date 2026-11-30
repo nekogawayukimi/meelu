@@ -58,6 +58,8 @@ export function adminRoutes(ctx: Ctx): Router {
     sshPort: Number(getSetting(db, 'ssh_port') ?? 22),
     dmarcPolicy: getSetting(db, 'dmarc_policy') ?? 'quarantine',
     relayHost: getSetting(db, 'relay_host') ?? null,
+    relayUser: getSetting(db, 'relay_user') ?? null,
+    relayPasswordSet: !!getSetting(db, 'relay_password'),
     firewall: getSetting(db, 'firewall') === 'none' ? 'none' : 'nftables',
   });
 
@@ -78,6 +80,8 @@ export function adminRoutes(ctx: Ctx): Router {
           dmarcPolicy: z.enum(['none', 'quarantine', 'reject']).optional(),
           firewall: z.enum(['nftables', 'none']).optional(),
           relayHost: z.string().regex(/^\[[A-Za-z0-9.-]+\]:\d{1,5}$/, 'Format attendu : [hôte]:port').nullable().optional(),
+          relayUser: z.string().trim().max(200).regex(/^\S+$/, 'Identifiant sans espace').nullable().optional(),
+          relayPassword: z.string().min(1).max(500).regex(/^[^\r\n]+$/, 'Mot de passe sur une seule ligne').nullable().optional(),
           /** Required when switching mode, to avoid accidental switches. */
           confirmHostname: z.string().optional(),
         })
@@ -103,9 +107,17 @@ export function adminRoutes(ctx: Ctx): Router {
         if (b.relayHost) setSetting(db, 'relay_host', b.relayHost);
         else db.prepare("DELETE FROM settings WHERE key = 'relay_host'").run();
       }
+      if (b.relayUser !== undefined) {
+        if (b.relayUser) setSetting(db, 'relay_user', b.relayUser);
+        else db.prepare("DELETE FROM settings WHERE key IN ('relay_user', 'relay_password')").run();
+      }
+      if (b.relayPassword !== undefined) {
+        if (b.relayPassword) setSetting(db, 'relay_password', ctx.box.seal(b.relayPassword));
+        else db.prepare("DELETE FROM settings WHERE key = 'relay_password'").run();
+      }
       const after = readSettings();
       audit(db, actorOf(req), 'settings.updated', Object.keys(b).filter((k) => k !== 'confirmHostname').join(','));
-      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'firewall'].some((k) => k in b);
+      const needsApply = ['mode', 'lanNetworks', 'sshPort', 'relayHost', 'relayUser', 'relayPassword', 'firewall'].some((k) => k in b);
       const applied = needsApply ? await applyMailConfig(db, ctx.cfg, ctx.box, ctx.agent) : undefined;
       res.json({ settings: after, applied });
     }),

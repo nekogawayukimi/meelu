@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
+import { mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import type { DB } from '../db/index.js';
 import type { Config } from '../config.js';
@@ -11,6 +11,12 @@ import { privateKeyPem } from './dkim.js';
 export interface ApplyResult {
   ok: boolean;
   steps: { step: string; ok: boolean; error?: string }[];
+}
+
+function relayAuth(db: DB, box: SecretBox): { user: string; password: string } | undefined {
+  const user = getSetting(db, 'relay_user');
+  const sealed = getSetting(db, 'relay_password');
+  return user && sealed ? { user, password: box.open(sealed) } : undefined;
 }
 
 export function settingsList(db: DB, key: string): string[] {
@@ -39,6 +45,8 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
     sshPort: Number(getSetting(db, 'ssh_port') ?? 22),
     webPort: cfg.listenPort,
     relayHost: getSetting(db, 'relay_host'),
+    relayAuth: relayAuth(db, box),
+    dovecotVersion: getSetting(db, 'dovecot_version') === '2.4' ? '2.4' : '2.3',
     dkim: keys.map((k) => ({ domain: k.domain, selector: k.selector })),
   });
 
@@ -68,7 +76,10 @@ export async function applyMailConfig(db: DB, cfg: Config, box: SecretBox, agent
       pem: privateKeyPem(db, box, k.id),
     });
   }
-  if (await run('Installation des fichiers', { action: 'install-config', names: Object.keys(files) })) {
+  const installed = await run('Installation des fichiers', { action: 'install-config', names: Object.keys(files) });
+  // The relay password does not stay in the staging area once installed.
+  rmSync(join(cfg.stagingDir, 'postfix/relay-password'), { force: true });
+  if (installed) {
     const services = (['nftables', 'rspamd', 'dovecot', 'postfix'] as const).filter((s) => manageFirewall || s !== 'nftables');
     for (const service of services) await run(`Rechargement ${service}`, { action: 'reload', service });
   }

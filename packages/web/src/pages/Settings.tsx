@@ -35,11 +35,16 @@ export function SettingsPage() {
   const [lan, setLan] = useState('');
   const [token, setToken] = useState('');
   const [msg, setMsg] = useState<string>();
+  const [relayHost, setRelayHost] = useState('');
+  const [relayUser, setRelayUser] = useState('');
+  const [relayPassword, setRelayPassword] = useState('');
 
   useEffect(() => {
     if (!s.data) return;
     setAdminIps(s.data.adminIps.join(', '));
     setLan(s.data.lanNetworks.join(', '));
+    setRelayHost(s.data.relayHost ?? '');
+    setRelayUser(s.data.relayUser ?? '');
   }, [s.data]);
 
   const switchMode = async (e: FormEvent) => {
@@ -56,6 +61,18 @@ export function SettingsPage() {
     const r = await act.run(() => api('/settings', { method: 'PATCH', body: { adminIps: list(adminIps), lanNetworks: list(lan) } }));
     if (r) {
       setMsg('Réseaux enregistrés.');
+      await s.reload();
+    }
+  };
+  const saveRelay = async (e: FormEvent) => {
+    e.preventDefault();
+    const host = relayHost.trim();
+    const body: Record<string, unknown> = { relayHost: host || null, relayUser: host && relayUser.trim() ? relayUser.trim() : null };
+    if (relayPassword) body.relayPassword = relayPassword;
+    const r = await act.run(() => api<{ applied?: { ok: boolean } }>('/settings', { method: 'PATCH', body }));
+    if (r) {
+      setRelayPassword('');
+      setMsg(r.applied?.ok === false ? 'Relais enregistré, mais Postfix n’a pas pu être rechargé : voir le journal.' : 'Relais enregistré et appliqué.');
       await s.reload();
     }
   };
@@ -153,6 +170,38 @@ export function SettingsPage() {
           </form>
         )}
       </div>
+
+      <form className="card" onSubmit={saveRelay}>
+        <h2>Relais sortant</h2>
+        <p className="muted">Facultatif : tout le courrier sortant passe par ce serveur (fournisseur d'accès, service d'envoi). Utile en mode local ou quand le port 25 sortant est bloqué.</p>
+        <div className="grid g2">
+          <div className="f">
+            <label htmlFor="rh">Serveur</label>
+            <input id="rh" className="in mono" value={relayHost} onChange={(e) => setRelayHost(e.target.value)} placeholder="[smtp.fournisseur.fr]:587" />
+            <small>Vide pour envoyer directement. Port 587 (STARTTLS) ou 465 (TLS).</small>
+          </div>
+          <div className="f">
+            <label htmlFor="ru">Identifiant (si le relais demande une authentification)</label>
+            <input id="ru" className="in mono" value={relayUser} onChange={(e) => setRelayUser(e.target.value)} autoComplete="off" />
+          </div>
+          <div className="f">
+            <label htmlFor="rp">Mot de passe</label>
+            <input
+              id="rp"
+              className="in mono"
+              type="password"
+              autoComplete="new-password"
+              value={relayPassword}
+              onChange={(e) => setRelayPassword(e.target.value)}
+              placeholder={s.data?.relayPasswordSet ? 'Enregistré (laisser vide pour le garder)' : ''}
+            />
+            <small>Chiffré au repos ; seul Postfix le lit, dans un fichier réservé à root.</small>
+          </div>
+        </div>
+        <button className="btn g" disabled={act.busy}>
+          Enregistrer le relais
+        </button>
+      </form>
 
       <form className="card" onSubmit={saveNetworks}>
         <h2>Réseaux</h2>

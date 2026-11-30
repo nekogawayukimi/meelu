@@ -15,6 +15,7 @@ const CertChain = z
 
 export const Request = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('quota-usage') }).strict(),
   z.object({ action: z.literal('install-config'), names: z.array(z.enum(Object.keys(TARGETS) as [string, ...string[]])).min(1).max(50) }).strict(),
   z.object({ action: z.literal('write-dkim-key'), domain: Domain, selector: Selector, pem: Pem }).strict(),
   z.object({ action: z.literal('install-cert'), host: Domain, fullchain: CertChain, key: Pem }).strict(),

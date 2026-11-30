@@ -74,6 +74,22 @@ export async function handle(env: Env, req: Request): Promise<Response> {
       return { ok: true, data: { services } };
     }
 
+    case 'quota-usage': {
+      // Storage used per mailbox, in KiB, as reported by Dovecot.
+      const r = await env.run(['doveadm', '-f', 'tab', 'quota', 'get', '-A']);
+      if (r.code !== 0) return { ok: false, error: `doveadm : ${(r.stderr || r.stdout).trim().slice(0, 500)}` };
+      const usage: Record<string, number> = {};
+      const lines = r.stdout.trim().split('\n');
+      const head = (lines.shift() ?? '').toLowerCase().split('\t');
+      const iu = head.indexOf('username'), it = head.indexOf('type'), iv = head.indexOf('value');
+      for (const line of lines) {
+        const c = line.split('\t');
+        if (iu < 0 || it < 0 || iv < 0 || c[it] !== 'STORAGE') continue;
+        usage[c[iu]!] = (usage[c[iu]!] ?? 0) + Number(c[iv]) || 0;
+      }
+      return { ok: true, data: { usage } };
+    }
+
     case 'install-config': {
       // Read and check every file first, so a bad file installs nothing.
       const staged: [string, Buffer][] = [];

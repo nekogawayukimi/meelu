@@ -3,6 +3,7 @@ import { createConnection } from 'node:net';
 /** Actions the privileged agent accepts. Mirrors packages/agent/src/protocol.ts. */
 export type AgentRequest =
   | { action: 'status' }
+  | { action: 'quota-usage' }
   | { action: 'install-config'; names: string[] }
   | { action: 'write-dkim-key'; domain: string; selector: string; pem: string }
   | { action: 'install-cert'; host: string; fullchain: string; key: string }

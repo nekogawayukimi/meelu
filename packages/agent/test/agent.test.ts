@@ -108,3 +108,11 @@ describe('certificat', () => {
     expect(Request.safeParse({ action: 'install-cert', host: 'mail.example.org', fullchain: 'x', key: 'y' }).success).toBe(false);
   });
 });
+
+describe('quotas', () => {
+  it('lit l’espace utilisé par boîte depuis doveadm', async () => {
+    const { e, ran } = env({ code: 0, stderr: '', stdout: 'Username\tQuota name\tType\tValue\tLimit\t%\nlea@example.org\tUser quota\tSTORAGE\t2048\t5242880\t0\nlea@example.org\tUser quota\tMESSAGE\t12\t-\t0\n' });
+    expect(await handle(e, Request.parse({ action: 'quota-usage' }))).toEqual({ ok: true, data: { usage: { 'lea@example.org': 2048 } } });
+    expect(ran[0]).toEqual(['doveadm', '-f', 'tab', 'quota', 'get', '-A']);
+  });
+});

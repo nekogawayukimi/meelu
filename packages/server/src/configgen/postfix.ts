@@ -5,7 +5,7 @@ export const TLS_DIR = '/etc/meelu/tls';
 
 export function postfixMain(i: GenInput): string {
   const host = safe(i.hostname, 'hostname');
-  const relay = i.relayHost ? `relayhost = ${safe(i.relayHost, 'relayhost')}\n` : '';
+  const relay = i.relayHost ? relayConf(i) : '';
   return `${HEADER}
 # --- Identité ---
 myhostname = ${host}
@@ -30,7 +30,7 @@ smtpd_tls_loglevel = 1
 smtpd_tls_received_header = yes
 
 # --- TLS sortant (opportuniste, avec DANE si DNSSEC) ---
-smtp_tls_security_level = dane
+smtp_tls_security_level = ${i.relayHost && i.relayAuth ? 'encrypt' : 'dane'}
 smtp_dns_support_level = dnssec
 smtp_tls_protocols = >=TLSv1.2
 smtp_tls_loglevel = 1
@@ -69,6 +69,27 @@ milter_default_action = accept
 smtpd_milters = inet:127.0.0.1:11332
 non_smtpd_milters = $smtpd_milters
 `;
+}
+
+/** Outbound relay (smarthost). With credentials, TLS is mandatory and SASL is used. */
+function relayConf(i: GenInput): string {
+  const relay = safe(i.relayHost!, 'relayhost');
+  if (!i.relayAuth) return `relayhost = ${relay}\n`;
+  const port = Number(relay.split(':').pop());
+  return `relayhost = ${relay}
+smtp_sasl_auth_enable = yes
+smtp_sasl_password_maps = texthash:/etc/postfix/meelu/relay-password
+smtp_sasl_security_options = noanonymous
+smtp_sasl_tls_security_options = noanonymous
+${port === 465 ? 'smtp_tls_wrappermode = yes\n' : ''}`;
+}
+
+/** texthash: file read by Postfix at start-up; root only (mode 0600 set by meelu-agent). */
+export function relayPassword(i: GenInput): string {
+  if (!i.relayHost || !i.relayAuth) return `${HEADER}# Aucun relais authentifié.\n`;
+  const { user, password } = i.relayAuth;
+  if (/[\s]/.test(user) || /[\r\n]/.test(password)) throw new Error('Identifiants de relais invalides');
+  return `${HEADER}${safe(i.relayHost, 'relayhost')} ${user}:${password}\n`;
 }
 
 /** Debian's default master.cf with submission (587) and submissions (465) enabled and locked down. */

@@ -342,9 +342,8 @@ done
 
 . /etc/os-release
 case "${ID}:${VERSION_ID}" in
-  debian:12|ubuntu:24.04) ;;
-  debian:13) die "Debian 13 embarque Dovecot 2.4, dont la configuration n'est pas encore générée par Meelu. Utilisez Debian 12 ou Ubuntu 24.04 pour l'instant." ;;
-  *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Ubuntu 24.04 (Debian 13 bientôt)." ;;
+  debian:12|debian:13|ubuntu:24.04) ;;
+  *) die "Système non pris en charge : ${PRETTY_NAME}. Cibles : Debian 12, Debian 13, Ubuntu 24.04." ;;
 esac
 
 ARCH="$(dpkg --print-architecture)"
@@ -582,6 +581,10 @@ if [[ -n "$LAN" ]]; then
 fi
 runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('ssh_port','$SSH_PORT') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
 runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('firewall','$FIREWALL') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
+# Dovecot 2.4 (Debian 13) a un autre format de configuration.
+DOVECOT_VERSION="$(dovecot --version 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+' || echo 2.3)"
+[[ "$DOVECOT_VERSION" == 2.4 ]] || DOVECOT_VERSION=2.3
+runuser -u meelu -- sqlite3 "$DB" "INSERT INTO settings(key,value) VALUES('dovecot_version','$DOVECOT_VERSION') ON CONFLICT(key) DO UPDATE SET value=excluded.value;"
 
 log "Configuration de Postfix, Dovecot, Rspamd et du pare-feu"
 meelu apply

@@ -16,6 +16,8 @@ export function Mailboxes() {
   const domains = useResource<Domain[]>('/domains');
   const boxes = useResource<Mailbox[]>('/mailboxes');
   const aliases = useResource<Alias[]>('/aliases');
+  // Indisponible sans meelu-agent (développement) : la colonne affiche alors « — ».
+  const usage = useResource<Record<string, number>>('/mailboxes/usage');
   const act = useAction();
   const [created, setCreated] = useState<string>();
 
@@ -153,7 +155,7 @@ export function Mailboxes() {
               <tr>
                 <th>Adresse</th>
                 <th>Nom</th>
-                <th>Quota</th>
+                <th>Utilisé / quota</th>
                 <th>État</th>
                 <th />
               </tr>
@@ -163,7 +165,10 @@ export function Mailboxes() {
                 <tr key={b.id}>
                   <td className="mono">{b.address}</td>
                   <td>{b.name}</td>
-                  <td>{b.quotaMb ? `${(b.quotaMb / 1024).toLocaleString('fr-FR')} Go` : 'Illimité'}</td>
+                  <td className="nw">
+                    {usage.data?.[b.address] !== undefined ? `${usage.data[b.address]!.toLocaleString('fr-FR')} Mo / ` : '— / '}
+                    {b.quotaMb ? `${(b.quotaMb / 1024).toLocaleString('fr-FR')} Go` : 'illimité'}
+                  </td>
                   <td>{b.active ? <span className="b">Active</span> : <span className="b x">Suspendue</span>}</td>
                   <td>
                     <div className="inline">

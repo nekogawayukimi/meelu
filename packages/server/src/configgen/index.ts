@@ -1,5 +1,5 @@
 import type { Mode } from '../config.js';
-import { postfixMain, postfixMaster, postfixMaps } from './postfix.js';
+import { postfixMain, postfixMaster, postfixMaps, relayPassword } from './postfix.js';
 import { dovecotConf, dovecotSql } from './dovecot.js';
 import { rspamdDkim } from './rspamd.js';
 import { nftables } from './nftables.js';
@@ -21,6 +21,10 @@ export interface GenInput {
   /** Optional outbound relay, "[host]:port". */
   relayHost?: string | undefined;
   dkim: DkimFile[];
+  /** Dovecot major version on this system (2.4 on Debian 13). */
+  dovecotVersion?: '2.3' | '2.4';
+  /** Credentials for the outbound relay, when it requires authentication. */
+  relayAuth?: { user: string; password: string } | undefined;
 }
 
 /**
@@ -34,7 +38,8 @@ export function generateAll(i: GenInput): Record<string, string> {
     'postfix/master.cf': postfixMaster(),
     ...Object.fromEntries(Object.entries(postfixMaps(i.dbPath)).map(([k, v]) => [`postfix/${k}`, v])),
     'dovecot/99-meelu.conf': dovecotConf(i),
-    'dovecot/meelu-sql.conf.ext': dovecotSql(i.dbPath),
+    'dovecot/meelu-sql.conf.ext': dovecotSql(i),
+    'postfix/relay-password': relayPassword(i),
     'rspamd/dkim_signing.conf': rspamdDkim(i.dkim),
     'rspamd/arc.conf': rspamdDkim(i.dkim),
     'nftables/meelu.nft': nftables(i),

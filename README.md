@@ -4,11 +4,11 @@ Meelu installe et administre un serveur mail Linux complet en une commande : Pos
 
 Les fonctions de messagerie côté utilisateur (webmail, lecture, envoi) sont hors périmètre : les boîtes se consultent avec n'importe quel client IMAP/SMTP.
 
-> **État : étapes 1, 3 et 4.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. L'installeur n'a pas encore été validé sur une vraie machine. Debian 13 arrive à l'étape suivante (voir [Feuille de route](#feuille-de-route)).
+> **État : étapes 1, 3, 4 et 5.** L'administration des domaines, boîtes, alias, clés API, DKIM, DNS via Cloudflare, les certificats Let's Encrypt et les listes de diffusion (Mailman 3) fonctionnent. Debian 13 (Dovecot 2.4) est pris en charge. L'installeur n'a pas encore été validé sur une vraie machine (voir [Feuille de route](#feuille-de-route)).
 
 ## Installation
 
-Sur un Debian 12 ou Ubuntu 24.04 tout juste installé, en root :
+Sur un Debian 12, Debian 13 ou Ubuntu 24.04 tout juste installé, en root :
 
 ```sh
 git clone https://github.com/nekogawayukimi/meelu.git /root/meelu
@@ -144,10 +144,10 @@ curl -X POST https://mail.exemple.fr/api/v1/mailboxes \
 | --- | --- | --- |
 | 1. Fondations | Base, API REST, admin (Argon2id, TOTP), domaines, boîtes, alias, clés API, DKIM double clé, DNS + Cloudflare, agent root, configuration Postfix / Dovecot 2.3 / Rspamd / nftables, interface React, installeur | Fait |
 | 1 bis. Installation sur serveur existant | Diagnostic BLOQUANT / REPRIS / INFO, sauvegardes, `--check`, `--replace` avec action proposée pour chaque conflit, `--firewall`, `--web-port` ; fiche API pour Claude | Fait |
-| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
+| 2. Validation sur vraie machine | Installation complète sur des VM Debian 12, Debian 13 et Ubuntu 24.04 (neuves et déjà configurées), envoi et réception réels, corrections | À faire |
 | 3. Certificats | Let's Encrypt en HTTP-01 et DNS-01 (Cloudflare), renouvellement automatique, page Certificats, MTA-STS en `enforce` | Fait |
 | 4. Listes de diffusion | Mailman 3 Core piloté par Meelu : listes, abonnés, modération, réécriture DMARC, routes API `lists:*`, page Listes | Fait |
-| 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié, filtres Sieve, quotas affichés | À faire |
+| 5. Compatibilité | Dovecot 2.4 (Debian 13), relais sortant authentifié (mot de passe chiffré, fichier root seul), espace utilisé par boîte. Les filtres Sieve des utilisateurs relèvent du client mail, hors périmètre | Fait |
 | 6. Supervision | Tableau de bord réel (trafic, spam, file d'attente), rapports DMARC et TLS-RPT, listes noires, alertes, journaux mail et bannissements fail2ban dans l'interface, WebAuthn, sauvegardes chiffrées et restauration | À faire |
 | 7. Distribution | Paquets `.deb` signés, dépôt APT, script `get.meelu.dev`, mises à jour, documentation OpenAPI | À faire |
 

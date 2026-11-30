@@ -81,3 +81,21 @@ describe('pare-feu géré par l’administrateur', () => {
     expect(agent.calls.some((c) => c.action === 'reload' && c.service === 'nftables')).toBe(false);
   });
 });
+
+describe('relais sortant', () => {
+  it('chiffre le mot de passe du relais et ne le renvoie jamais', async () => {
+    const { app, db, agent } = await setup();
+    const { a, csrf } = await login(app);
+    const r = await a
+      .patch('/api/v1/settings')
+      .set('X-CSRF-Token', csrf)
+      .send({ relayHost: '[smtp.relais.fr]:587', relayUser: 'moi@relais.fr', relayPassword: 'secret-relais-123' })
+      .expect(200);
+    expect(r.body.settings).toMatchObject({ relayHost: '[smtp.relais.fr]:587', relayUser: 'moi@relais.fr', relayPasswordSet: true });
+    expect(JSON.stringify(r.body)).not.toContain('secret-relais-123');
+    const stored = (db.prepare("SELECT value FROM settings WHERE key = 'relay_password'").get() as { value: string }).value;
+    expect(stored).not.toContain('secret-relais-123');
+    expect(agent.calls.some((c) => c.action === 'install-config' && c.names.includes('postfix/relay-password'))).toBe(true);
+    await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ relayPassword: 'deux\nlignes' }).expect(400);
+  });
+});
