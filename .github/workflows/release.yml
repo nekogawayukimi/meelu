@@ -34,6 +34,7 @@ jobs:
       - name: Vérification de l'archive
         run: |
           d=$(mktemp -d) && tar -xzf dist/meelu-linux-*.tar.gz -C "$d"
+          test -x "$d/meelu/packaging/bin/meelu" && test -f "$d/meelu/installer/update.sh" && test -s "$d/meelu/NODE_VERSION"
           node -e "import('$d/meelu/agent/dist/protocol.js').then(() => import('$d/meelu/server/dist/services/backup.js')).then(() => console.log('ok'))"
       - uses: actions/upload-artifact@v4
         with:
