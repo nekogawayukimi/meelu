@@ -475,7 +475,11 @@ log "Paquets système"
 export DEBIAN_FRONTEND=noninteractive
 echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections
 echo "postfix postfix/mailname string $HOSTNAME_FQDN" | debconf-set-selections
-apt-get update -qq
+# Un dépôt tiers qui change seulement son libellé ou son origine (PPA marqué « deprecated »…)
+# ferait échouer apt-get update : ces métadonnées sont acceptées, pas un changement de version
+# ou de distribution, qui reste à valider par l'administrateur.
+apt-get update -qq -o Acquire::AllowReleaseInfoChange::Label=true -o Acquire::AllowReleaseInfoChange::Origin=true \
+  || die "apt-get update a échoué (voir ci-dessus) : corrigez ou désactivez le dépôt en cause dans /etc/apt/sources.list.d, puis relancez."
 apt-get install -y -qq --no-install-recommends \
   postfix postfix-sqlite \
   dovecot-core dovecot-imapd dovecot-lmtpd dovecot-sqlite dovecot-sieve \
