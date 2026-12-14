@@ -53,6 +53,8 @@ export interface CertState {
   lastAttempt?: number;
   lastSuccess?: number;
   lastError?: string;
+  /** When lastError happened (lastAttempt moves as soon as a new attempt starts). */
+  lastFailure?: number;
   failures?: number;
   nextAttempt?: number;
 }
@@ -153,6 +155,14 @@ export function certSettings(ctx: Ctx): CertSettings {
 export function certState(ctx: Ctx): CertState {
   const v = getSetting(ctx.db, 'cert_state');
   return v ? (JSON.parse(v) as CertState) : {};
+}
+
+/** The stored state, with running taken from this process (a crash mid-attempt leaves it stale). */
+export function publicCertState(ctx: Ctx): CertState {
+  const s = certState(ctx);
+  s.running = running !== null;
+  if (s.lastError && s.lastFailure === undefined && !s.running) s.lastFailure = s.lastAttempt;
+  return s;
 }
 
 function saveState(ctx: Ctx, s: CertState): void {
@@ -450,7 +460,7 @@ async function doRenew(ctx: Ctx, opts: { force?: boolean; actor?: Actor }): Prom
   } catch (e) {
     const failures = (state.failures ?? 0) + 1;
     const error = (e as Error).message.slice(0, 1000);
-    saveState(ctx, { lastAttempt: t, lastSuccess: state.lastSuccess, lastError: error, failures, nextAttempt: t + Math.min(24 * 3600, 3600 * 2 ** (failures - 1)) });
+    saveState(ctx, { lastAttempt: t, lastSuccess: state.lastSuccess, lastError: error, lastFailure: now(), failures, nextAttempt: t + Math.min(24 * 3600, 3600 * 2 ** (failures - 1)) });
     audit(ctx.db, actor, 'cert.failed', error.slice(0, 200));
     return { action: 'failed', reason, error };
   }

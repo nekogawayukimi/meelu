@@ -7,6 +7,7 @@ import { setSetting, getSetting } from '../settings.js';
 import {
   certSettings,
   certState,
+  publicCertState,
   currentCertificate,
   planCertificate,
   renewalReason,
@@ -31,7 +32,7 @@ export function certRoutes(ctx: Ctx): Router {
         plan,
         renewal: renewalReason(current, plan, settings),
         renewBeforeDays: RENEW_BEFORE_DAYS,
-        state: certState(ctx),
+        state: publicCertState(ctx),
         settings,
         httpPort: ctx.cfg.acmeHttpPort ?? null,
         mtaSts: getSetting(ctx.db, 'mta_sts_mode') === 'enforce' ? 'enforce' : 'testing',
