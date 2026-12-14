@@ -23,7 +23,7 @@ interface CertStatus {
   plan: { enabled: boolean; blocked?: string; names: { name: string; method: Method | null; reason?: string }[] };
   renewal: string | null;
   renewBeforeDays: number;
-  state: { lastAttempt?: number; lastSuccess?: number; lastError?: string; failures?: number; nextAttempt?: number };
+  state: { running?: boolean; lastAttempt?: number; lastSuccess?: number; lastError?: string; lastFailure?: number; failures?: number; nextAttempt?: number };
   settings: CertSettings;
   httpPort: number | null;
   mtaSts: 'enforce' | 'testing';
@@ -140,10 +140,13 @@ export function Certificates() {
                   .join(' · ')}
               </p>
             )}
+            {d.state.running && (
+              <div className="warnbox">Tentative en cours depuis le {fmtDate(d.state.lastAttempt ?? null)}. Rechargez la page dans une minute pour voir le résultat.</div>
+            )}
             {d.state.lastError && (
               <div className="err">
-                Dernier échec ({fmtDate(d.state.lastAttempt ?? null)}) : {d.state.lastError}
-                {d.state.nextAttempt ? ` Nouvel essai automatique après le ${fmtDate(d.state.nextAttempt)}.` : ''}
+                {d.state.running ? 'Échec précédent' : 'Dernier échec'} ({fmtDate(d.state.lastFailure ?? d.state.lastAttempt ?? null)}) : {d.state.lastError}
+                {!d.state.running && d.state.nextAttempt ? ` Nouvel essai automatique après le ${fmtDate(d.state.nextAttempt)}.` : ''}
               </div>
             )}
           </div>

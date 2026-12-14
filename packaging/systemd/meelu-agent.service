@@ -11,6 +11,8 @@ Restart=on-failure
 RestartSec=3
 RuntimeDirectory=meelu
 RuntimeDirectoryMode=0750
+# systemd crée /run/meelu en root:root ; l'agent le passe en root:meelu au démarrage
+# pour que le service meelu (groupe meelu) puisse atteindre le socket, et lui seul.
 
 # L'agent n'écrit que dans les fichiers de configuration gérés et le dossier des clés DKIM.
 NoNewPrivileges=yes
@@ -28,7 +30,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 SystemCallArchitectures=native
-ReadWritePaths=-/etc/nginx/conf.d -/var/log/nginx /var/spool/postfix /etc/meelu/tls /etc/postfix /etc/dovecot /etc/rspamd/local.d /etc/nftables.d /var/lib/rspamd /run/meelu
+ReadWritePaths=-/etc/nginx/conf.d -/var/log/nginx -/run/nginx.pid /var/spool/postfix /etc/meelu/tls /etc/postfix /etc/dovecot /etc/rspamd/local.d /etc/nftables.d /var/lib/rspamd /run/meelu
 ReadOnlyPaths=/var/lib/meelu/staging
 
 [Install]

@@ -21,6 +21,22 @@ export interface Agent {
   call(req: AgentRequest): Promise<AgentResponse>;
 }
 
+/** Turns a socket error into a message that says what to check on the machine. */
+export function describeAgentError(path: string, e: NodeJS.ErrnoException): string {
+  const base = `meelu-agent injoignable : ${e.message}`;
+  const dir = path.lastIndexOf('/') > 0 ? path.slice(0, path.lastIndexOf('/')) : '/';
+  switch (e.code) {
+    case 'EACCES':
+      return `${base}. Le service meelu n'a pas le droit d'atteindre le socket : il doit être root:meelu 0660 dans un dossier root:meelu 0750 (vérifier avec « ls -ld ${dir} ${path} », puis « systemctl restart meelu-agent »).`;
+    case 'ENOENT':
+      return `${base}. Le socket n'existe pas : meelu-agent n'est pas démarré (« systemctl status meelu-agent »).`;
+    case 'ECONNREFUSED':
+      return `${base}. Le socket existe mais personne n'écoute : meelu-agent s'est arrêté (« journalctl -u meelu-agent »).`;
+    default:
+      return base;
+  }
+}
+
 /** Line-delimited JSON over the agent's Unix socket, one request per connection. */
 export class SocketAgent implements Agent {
   constructor(
@@ -37,7 +53,7 @@ export class SocketAgent implements Agent {
         resolve(r);
       };
       sock.setTimeout(this.timeoutMs, () => done({ ok: false, error: 'Délai dépassé en attendant meelu-agent' }));
-      sock.on('error', (e) => done({ ok: false, error: `meelu-agent injoignable : ${e.message}` }));
+      sock.on('error', (e) => done({ ok: false, error: describeAgentError(this.path, e) }));
       sock.on('data', (d) => {
         buf += d.toString('utf8');
         const nl = buf.indexOf('\n');
