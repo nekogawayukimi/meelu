@@ -11,6 +11,8 @@ Restart=on-failure
 RestartSec=3
 RuntimeDirectory=meelu
 RuntimeDirectoryMode=0750
+# systemd crée /run/meelu en root:root ; l'agent le passe en root:meelu au démarrage
+# pour que le service meelu (groupe meelu) puisse atteindre le socket, et lui seul.
 
 # L'agent n'écrit que dans les fichiers de configuration gérés et le dossier des clés DKIM.
 NoNewPrivileges=yes

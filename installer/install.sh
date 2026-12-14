@@ -735,6 +735,16 @@ systemctl daemon-reload
 systemctl enable -q --now redis-server fail2ban
 [[ "$FIREWALL" == nftables ]] && systemctl enable -q --now nftables
 systemctl enable -q --now meelu-agent
+# Le service meelu (utilisateur meelu) doit pouvoir joindre le socket de l'agent.
+agent_ok=""
+for _ in $(seq 1 20); do
+  if runuser -u meelu -- test -r /run/meelu/agent.sock -a -w /run/meelu/agent.sock 2>/dev/null; then agent_ok=1; break; fi
+  sleep 0.5
+done
+if [[ -z "$agent_ok" ]]; then
+  ls -ld /run/meelu /run/meelu/agent.sock >&2 || true
+  die "l'utilisateur meelu ne peut pas joindre /run/meelu/agent.sock (attendu : dossier root:meelu 0750, socket root:meelu 0660). Voir « journalctl -u meelu-agent »."
+fi
 
 meelu init "$MODE" >/dev/null
 DB=/var/lib/meelu/meelu.db
