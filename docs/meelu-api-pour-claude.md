@@ -130,6 +130,8 @@ La création d'un domaine génère deux clés DKIM actives et recharge la config
 
 Rotation DKIM : `rotate` crée de nouvelles clés en attente, à publier dans le DNS ; après propagation (au moins 24 h conseillées), `promote` les active et retire les anciennes.
 
+Bloc `.env` DKIM (`POST /domains/{name}/dkim/env`, corps `{ password, algorithm?: "rsa"|"ed25519", selector? }`) : réservé à un administrateur connecté à l'interface, **jamais accessible avec une clé API** (403). Il redemande le mot de passe de l'admin, est limité à 10 essais par 15 min, journalisé (`dkim.env_exported`) et répond `Cache-Control: no-store` avec `{ domain, selector, algorithm, status, env }`. `env` contient `DKIM_SELECTOR`, `DKIM_DOMAIN`, `DKIM_PASSPHRASE=""` et `DKIM_PRIVATE_KEY="…\n…"` (PEM sur une ligne, `\n` développés par dotenv). Par défaut : la clé RSA active. Une app qui envoie par le SMTP de Meelu n'en a pas besoin (Rspamd signe déjà).
+
 ### Boîtes
 
 | Méthode et chemin | Portée | Corps | Réponse |

@@ -1,11 +1,14 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import type { Ctx } from '../app.js';
-import { wrap, requireScope, actorOf } from '../http.js';
+import { wrap, requireScope, requireAdmin, actorOf } from '../http.js';
 import { audit } from '../audit.js';
 import { DomainName, Email, LocalPart, Password } from '../validation.js';
 import * as mail from '../services/mail.js';
-import { createDkimPair, listDkimKeys, promotePendingKeys } from '../services/dkim.js';
+import { createDkimPair, listDkimKeys, promotePendingKeys, pickExportKey, privateKeyPem, dkimEnvBlock } from '../services/dkim.js';
+import { verifyPassword } from '../auth/passwords.js';
+import { forbidden, notFound } from '../errors.js';
 import { applyMailConfig } from '../services/apply.js';
 
 const AliasSource = z
@@ -74,6 +77,47 @@ export function mailRoutes(ctx: Ctx): Router {
       audit(db, actorOf(req), 'dkim.promoted', d.name);
       const applied = n ? await apply() : undefined;
       res.json({ promoted: n, applied });
+    }),
+  );
+
+  /**
+   * `.env` block for a web app that signs its own mail (DKIM_SELECTOR, DKIM_DOMAIN,
+   * DKIM_PASSPHRASE, DKIM_PRIVATE_KEY). The private key leaves the server here, so:
+   * logged-in full admins only (never an API key), the admin password is asked again,
+   * attempts are rate-limited, every export is audited and the response is never cached.
+   */
+  r.post(
+    '/domains/:name/dkim/env',
+    requireAdmin(true),
+    rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false }),
+    wrap(async (req, res) => {
+      const p = req.principal!;
+      if (p.kind !== 'admin') return;
+      const body = z
+        .object({
+          password: z.string().min(1).max(256),
+          algorithm: z.enum(['rsa', 'ed25519']).default('rsa'),
+          selector: z.string().regex(/^[a-z0-9-]{1,63}$/).optional(),
+        })
+        .parse(req.body);
+      const d = mail.getDomain(db, DomainName.parse(req.params.name));
+      const a = db.prepare('SELECT password_hash FROM admins WHERE id = ?').get(p.id) as { password_hash: string };
+      if (!(await verifyPassword(a.password_hash, body.password))) {
+        audit(db, actorOf(req), 'dkim.env_export_denied', d.name);
+        throw forbidden('Mot de passe incorrect');
+      }
+      const key = pickExportKey(db, d.id, body.algorithm, body.selector);
+      if (!key) throw notFound('Clé DKIM');
+      const pem = privateKeyPem(db, box, key.id);
+      audit(db, actorOf(req), 'dkim.env_exported', `${d.name} ${key.selector}`);
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        domain: d.name,
+        selector: key.selector,
+        algorithm: key.algorithm,
+        status: key.status,
+        env: dkimEnvBlock(d.name, key.selector, pem),
+      });
     }),
   );
 

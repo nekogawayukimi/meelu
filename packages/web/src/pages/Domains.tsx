@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, fmtDate, type Domain, type DkimKey, type RecordCheck } from '../api';
 import { useAction, useResource } from '../hooks';
+import { useSession } from '../App';
 
 export function Domains() {
   const { data, error, reload } = useResource<Domain[]>('/domains');
@@ -263,6 +264,141 @@ export function DomainDetail() {
           </button>
         </div>
       </div>
+
+      {dom.data && <DkimEnvCard domain={name} keys={dom.data.dkim} />}
     </>
+  );
+}
+
+interface DkimEnv {
+  domain: string;
+  selector: string;
+  algorithm: 'rsa' | 'ed25519';
+  status: DkimKey['status'];
+  env: string;
+}
+
+/** The private key stays on screen for this long, then the block is masked again. */
+const REVEAL_MS = 2 * 60 * 1000;
+
+/**
+ * `.env` block for a web app that signs its own mail with the domain's DKIM key.
+ * Selector, domain and passphrase are shown at once; the private key only after the
+ * admin types their password again, and it is dropped from memory when masked.
+ */
+function DkimEnvCard({ domain, keys }: { domain: string; keys: DkimKey[] }) {
+  const { me } = useSession();
+  const [algorithm, setAlgorithm] = useState<'rsa' | 'ed25519'>('rsa');
+  const [asking, setAsking] = useState(false);
+  const [password, setPassword] = useState('');
+  const [data, setData] = useState<DkimEnv>();
+  const [copied, setCopied] = useState(false);
+  const act = useAction();
+
+  const active = keys.find((k) => k.algorithm === algorithm && k.status === 'active');
+  const preview = [
+    `DKIM_SELECTOR="${active?.selector ?? ''}"`,
+    `DKIM_DOMAIN="${domain}"`,
+    'DKIM_PASSPHRASE=""',
+    'DKIM_PRIVATE_KEY="••••••••"',
+  ].join('\n');
+
+  const hide = () => {
+    setData(undefined);
+    setCopied(false);
+  };
+  useEffect(() => {
+    if (!data) return;
+    const t = setTimeout(hide, REVEAL_MS);
+    return () => clearTimeout(t);
+  }, [data]);
+  useEffect(hide, [algorithm, domain]);
+
+  const reveal = async (e: FormEvent) => {
+    e.preventDefault();
+    const r = await act.run(() => api<DkimEnv>(`/domains/${domain}/dkim/env`, { method: 'POST', body: { password, algorithm } }));
+    setPassword('');
+    if (r) {
+      setData(r);
+      setAsking(false);
+    }
+  };
+  const copy = async (v: string) => {
+    await navigator.clipboard?.writeText(v).catch(() => undefined);
+    setCopied(true);
+  };
+
+  return (
+    <div className="card">
+      <div className="inline" style={{ justifyContent: 'space-between' }}>
+        <h2>Configuration pour une application (.env)</h2>
+        <div className="tabs" style={{ marginBottom: 0 }} role="group" aria-label="Algorithme">
+          <button className={algorithm === 'rsa' ? 'on' : ''} onClick={() => setAlgorithm('rsa')}>
+            RSA 2048
+          </button>
+          <button className={algorithm === 'ed25519' ? 'on' : ''} onClick={() => setAlgorithm('ed25519')}>
+            ed25519
+          </button>
+        </div>
+      </div>
+      <p className="muted">
+        Pour une application web qui signe elle-même ses messages en DKIM (par exemple Nodemailer). RSA est le choix le plus compatible :
+        beaucoup de bibliothèques ne savent pas signer en ed25519. Inutile si l'application envoie par le SMTP de Meelu, qui signe déjà
+        les messages.
+      </p>
+      {!active && <div className="err">Aucune clé {algorithm === 'rsa' ? 'RSA' : 'ed25519'} active pour ce domaine.</div>}
+      {act.error && <div className="err">{act.error}</div>}
+      <pre className="mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 8, padding: 12, maxHeight: 260, overflow: 'auto' }}>
+        {data?.env ?? preview}
+      </pre>
+      {data && (
+        <p className="muted">
+          La clé privée permet de signer au nom de <b className="mono">{domain}</b> : ne la versionnez pas, gardez-la dans les secrets de
+          l'application. Ce bloc se masque automatiquement après 2 minutes.
+        </p>
+      )}
+      {asking && !data && (
+        <form className="inline" onSubmit={reveal}>
+          <input
+            className="in"
+            type="password"
+            autoComplete="current-password"
+            placeholder="Votre mot de passe administrateur"
+            aria-label="Mot de passe administrateur"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            style={{ flex: 1, maxWidth: 360 }}
+            autoFocus
+            required
+          />
+          <button className="btn g" type="button" onClick={() => (setAsking(false), setPassword(''))}>
+            Annuler
+          </button>
+          <button className="btn p" disabled={act.busy}>
+            Afficher la clé privée
+          </button>
+        </form>
+      )}
+      <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+        {data ? (
+          <>
+            <button className="btn g" onClick={hide}>
+              Masquer
+            </button>
+            <button className="btn p" onClick={() => copy(data.env)}>
+              {copied ? 'Copié' : 'Copier le bloc'}
+            </button>
+          </>
+        ) : (
+          !asking &&
+          me.role === 'admin' &&
+          active && (
+            <button className="btn g" onClick={() => setAsking(true)}>
+              Révéler la clé privée…
+            </button>
+          )
+        )}
+      </div>
+    </div>
   );
 }
