@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { setup, login } from './helpers.js';
+import request from 'supertest';
+import { setup, login, ADMIN } from './helpers.js';
 import { verifyPassword } from '../src/auth/passwords.js';
 import { privateKeyPem, publicMatches, listDkimKeys } from '../src/services/dkim.js';
 import { readFileSync } from 'node:fs';
@@ -115,5 +116,46 @@ describe('DNS inverse différent du nom d’hôte', () => {
     const r2 = await a.patch('/api/v1/settings').set('X-CSRF-Token', csrf).send({ heloName: null }).expect(200);
     expect(r2.body.settings.heloName).toBeNull();
     expect(readFileSync(join(cfg.stagingDir, 'postfix/main.cf'), 'utf8')).not.toContain('smtp_helo_name');
+  });
+});
+
+describe('bloc .env DKIM pour une application', () => {
+  it('donne la clé RSA active après confirmation du mot de passe, et le journalise', async () => {
+    const { app, db, box } = await setup();
+    const { a, csrf } = await login(app);
+    const h = { 'x-csrf-token': csrf };
+    const d = await a.post('/api/v1/domains').set(h).send({ name: 'example.org' }).expect(201);
+    const url = '/api/v1/domains/example.org/dkim/env';
+
+    await a.post(url).set(h).send({ password: 'mauvais' }).expect(403);
+    await a.post(url).send({ password: ADMIN.password }).expect(403); // CSRF obligatoire
+
+    const r = await a.post(url).set(h).send({ password: ADMIN.password }).expect(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    const rsa = listDkimKeys(db, d.body.id).find((k) => k.algorithm === 'rsa')!;
+    expect(r.body).toMatchObject({ domain: 'example.org', selector: rsa.selector, algorithm: 'rsa' });
+    const env = r.body.env as string;
+    expect(env).toContain(`DKIM_SELECTOR="${rsa.selector}"\nDKIM_DOMAIN="example.org"\nDKIM_PASSPHRASE=""\nDKIM_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\\n`);
+    const quoted = env.match(/^DKIM_PRIVATE_KEY="(.*)"$/m)![1]!;
+    expect(quoted.replace(/\\n/g, '\n').trim()).toBe(privateKeyPem(db, box, rsa.id).trim());
+
+    const ed = await a.post(url).set(h).send({ password: ADMIN.password, algorithm: 'ed25519' }).expect(200);
+    expect(ed.body.algorithm).toBe('ed25519');
+
+    const actions = (db.prepare('SELECT action FROM audit_log').all() as { action: string }[]).map((x) => x.action);
+    expect(actions.filter((x) => x === 'dkim.env_exported')).toHaveLength(2);
+    expect(actions).toContain('dkim.env_export_denied');
+  });
+
+  it('refuse les clés API, même avec toutes les portées', async () => {
+    const { app } = await setup();
+    const { a, csrf } = await login(app);
+    await a.post('/api/v1/domains').set('x-csrf-token', csrf).send({ name: 'example.org' }).expect(201);
+    const k = await a.post('/api/v1/api-keys').set('x-csrf-token', csrf).send({ name: 'app', scopes: ['domains:write', 'domains:read'] }).expect(201);
+    await request(app)
+      .post('/api/v1/domains/example.org/dkim/env')
+      .set({ Authorization: `Bearer ${k.body.key}` })
+      .send({ password: ADMIN.password })
+      .expect(403);
   });
 });

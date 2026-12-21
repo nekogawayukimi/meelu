@@ -97,3 +97,21 @@ export function publicMatches(privatePem: string, algorithm: DkimAlgorithm, publ
   const v = algorithm === 'ed25519' ? pub.subarray(-32) : pub;
   return v.toString('base64') === publicB64;
 }
+
+/**
+ * Builds the `.env` block a web app needs to sign its own mail with a Meelu DKIM key
+ * (DKIM_SELECTOR / DKIM_DOMAIN / DKIM_PASSPHRASE / DKIM_PRIVATE_KEY). Meelu protects keys at rest
+ * with its SecretBox rather than a PEM passphrase, so DKIM_PASSPHRASE is empty.
+ * The PEM is written on one line with literal `\n`, which dotenv expands inside double quotes.
+ */
+export function dkimEnvBlock(domain: string, selector: string, privatePem: string): string {
+  const oneLine = privatePem.trim().replace(/\r?\n/g, '\\n');
+  return [`DKIM_SELECTOR="${selector}"`, `DKIM_DOMAIN="${domain}"`, 'DKIM_PASSPHRASE=""', `DKIM_PRIVATE_KEY="${oneLine}\\n"`].join('\n') + '\n';
+}
+
+/** Picks the key to export: an explicit selector, otherwise the active key of the requested algorithm. */
+export function pickExportKey(db: DB, domainId: number, algorithm: DkimAlgorithm, selector?: string): DkimKey | undefined {
+  const keys = listDkimKeys(db, domainId);
+  if (selector) return keys.find((k) => k.selector === selector && k.status !== 'retired');
+  return keys.find((k) => k.algorithm === algorithm && k.status === 'active');
+}
